@@ -30,6 +30,7 @@ Masaüstü penceresini açar, hiçbir şey indirmez. Modeli olmayan bilgisayarda
 | Zaman çizelgesi, kitap aktarımı, dublaj | [EDITOR_BOOK_DUBBING.md](docs/EDITOR_BOOK_DUBBING.md) |
 | Kalite denetimi | [QUALITY_DIRECTOR.md](docs/QUALITY_DIRECTOR.md) |
 | Modelleri elle kurma ve denetleme | [MODEL_MANAGER.md](docs/MODEL_MANAGER.md) |
+| Son geliştirme turunun raporu ve sabah listesi | [NIGHT-REPORT.md](docs/vf025-030/NIGHT-REPORT.md) |
 
 ## 3. Mevcut durum
 
