@@ -96,6 +96,7 @@ class ChecksTest(unittest.TestCase):
         heard = TEXT.replace("Yaşlı muhafız", "Burcu yanar")
         report = evaluate(TEXT, self.normal, words(heard), heard)
         finding = next(f for f in report["findings"] if f["code"] == "wrong_word")
+        self.assertGreater(report["metrics"]["wer"], 0)
         self.assertEqual(finding["severity"], "major")
         self.assertEqual(report["verdict"], "suspect")
 

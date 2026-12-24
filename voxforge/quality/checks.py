@@ -57,7 +57,7 @@ from voxforge.quality.pauses import (
 )
 from voxforge.text.languages import AUTO, DEFAULT_LANGUAGE, LANGUAGES, guess_language, syllable_count, validate_language
 
-CHECKER_VERSION = "vf025-1"
+CHECKER_VERSION = "vf025-2"
 SCHEMA_VERSION = 2  # 2: language, scope, pauses, LUFS/true peak, "audio_only" (docs/QUALITY_DIRECTOR.md)
 
 # Eşikler (gerekçeleri docs/QUALITY_DIRECTOR.md'de).
@@ -630,6 +630,7 @@ def _asr_findings(
             finding.confidence = "low"
         out.append(finding)
     metrics["word_ops"] = word_ops
+    metrics["wer"] = round(sum(word_ops.values()) / len(ref), 4) if ref else None
     cer = metrics.get("cer")
     if isinstance(cer, (int, float)) and cer > HIGH_CER and not globally_unsure and not any(f.severity == "major" and f.source.startswith("asr") for f in out):
         out.append(Finding("high_cer", "major", "medium", "asr", f"Duyulan metin beklenenden belirgin farklı (CER {cer:.3f}).", evidence={"cer": cer}))

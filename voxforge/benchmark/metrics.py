@@ -26,6 +26,9 @@ MAX_SECONDS_PER_CHAR = 0.16
 EXTRA_SPEECH_INSERTION_RATIO = 0.15
 
 
+_TR_CIRCUMFLEX = str.maketrans("âîû", "aiu")
+
+
 def normalize_for_cer(text: str, language: str = DEFAULT_LANGUAGE) -> str:
     """Lowercase, digits to words, punctuation removed; Turkish dotted/dotless i only for ``tr``."""
     spoken = normalize_text(text or "", language=language).spoken
@@ -33,6 +36,8 @@ def normalize_for_cer(text: str, language: str = DEFAULT_LANGUAGE) -> str:
         lowered = re.sub(r"(?<=\w)['’](?=\w)", "", spoken.lower())  # "don't" ve "dont" aynı söyleyiş
     else:
         lowered = spoken.translate(_TR_LOWER).lower()
+        if language == "tr":  # Whisper düzeltme işaretini çoğu kez yazmaz: "hâlâ" ile "hala" aynı söyleyiş sayılır
+            lowered = lowered.translate(_TR_CIRCUMFLEX)
     lowered = lowered.replace("'", " ").replace("’", " ").replace("_", " ")
     return _SPACES.sub(" ", _NON_TEXT.sub(" ", lowered)).strip()
 

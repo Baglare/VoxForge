@@ -2,7 +2,7 @@
 
 ## 1. VoxForge
 
-VoxForge, Windows üzerinde yerel çalışan Python tabanlı bir Türkçe TTS ve voice profile deney aracıdır. Proje, Coqui XTTS-v2 modeliyle reference-based ses üretimi, yerel profil yönetimi, referans ses ön işleme, kalite raporu, fine-tuning hazırlığı ve deneysel XTTS GPT fine-tuning değerlendirme akışlarını aynı local-first çalışma düzeninde toplar.
+VoxForge, Windows üzerinde yerel çalışan bir seslendirme stüdyosudur: hızlı ses, ses kütüphanesi, oyun replikleri, sesli kitap, dublaj, metin yönetmeni ve zaman çizelgeli editör. Varsayılan motor VoxCPM2'dir. Başlangıçtaki XTTS-v2 deney aracı da duruyor; bu kısım, Coqui XTTS-v2 modeliyle reference-based ses üretimi, yerel profil yönetimi, referans ses ön işleme, kalite raporu, fine-tuning hazırlığı ve deneysel XTTS GPT fine-tuning değerlendirme akışlarını aynı local-first çalışma düzeninde toplar.
 
 Sistem public servis, uzak API veya bulut depolama katmanı içermez. Ses kayıtları, profiller, datasetler, checkpointler, model çıktıları ve raporlar kullanıcının makinesinde kalır.
 
@@ -15,9 +15,27 @@ VoxForge iki ana kullanım alanını ayırır:
 
 Reference-based üretim ve fine-tuning aynı şey değildir. Voice profile sistemi de model eğitmez; referans sesi local olarak düzenler, ön işler ve tekrar kullanılabilir hale getirir.
 
+### Hızlı başlangıç
+
+```powershell
+.\run_desktop.ps1
+```
+
+Masaüstü penceresini açar, hiçbir şey indirmez. Modeli olmayan bilgisayarda "Deneme sesi (TEST)" ile bütün ekranlar denenebilir. Kullanım, model ekleme ve taşınabilir sürüm: [docs/DESKTOP.md](docs/DESKTOP.md).
+
+| Konu | Belge |
+|---|---|
+| Oyun replikleri, efektler, motora aktarım | [GAME_VOICE_STUDIO.md](docs/GAME_VOICE_STUDIO.md) |
+| Konuşan, duygu ve duraklama önerileri | [AI_DIRECTOR.md](docs/AI_DIRECTOR.md) |
+| Zaman çizelgesi, kitap aktarımı, dublaj | [EDITOR_BOOK_DUBBING.md](docs/EDITOR_BOOK_DUBBING.md) |
+| Kalite denetimi | [QUALITY_DIRECTOR.md](docs/QUALITY_DIRECTOR.md) |
+| Modelleri elle kurma ve denetleme | [MODEL_MANAGER.md](docs/MODEL_MANAGER.md) |
+
 ## 3. Mevcut durum
 
-Mevcut sürüm teknik prototip seviyesinde local olarak çalışır:
+Masaüstü sürüm adayı (1.0.0-rc.1) modelsiz testlerden geçti. Yeni ekranlardan gerçek GPU ile üretim ve dinleme kabulü henüz yapılmadı; güncel durum [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) dosyasındadır.
+
+Önceki XTTS deney aracı local olarak çalışmaya devam eder:
 
 - Local Gradio demo çalışır.
 - XTTS-v2 ile reference-based / zero-shot Türkçe ses üretimi yapılır.
@@ -191,6 +209,8 @@ Blind experiment comparison, exp_a ve exp_b çıktılarını rastgele A/B dosya 
 
 ```text
 VoxForge/
+|-- desktop/            masaüstü penceresi ve ekranlar (Electron, React)
+|-- voxforge/           çekirdek: motorlar, stüdyo, oyun, yönetmen, editör, yerel servis
 |-- app/
 |   `-- gradio_xtts_demo.py
 |-- scripts/
@@ -328,6 +348,7 @@ Bu klasörlerde kişisel ses kayıtları, profile metadata'sı, dataset dosyalar
 ## 15. Bilinen sınırlamalar
 
 - Proje Windows odaklıdır.
+- Masaüstü paketi imzasızdır ve kurulum dosyası (MSI/EXE) yoktur.
 - Gradio demo local arayüzdür; ürünleşmiş web uygulaması değildir.
 - Ses benzerliği referans kayda ve model davranışına bağlıdır.
 - Kalite raporu nihai ses kalitesini otomatik ölçmez.

@@ -56,7 +56,7 @@ bulgu sayısı, CER, benzerlik).
 
 ## VF-025: dil, duraklama yeri ve denetim kapsamı
 
-Rapor şeması **2**, denetleyici `vf025-1`. Eski raporlar okunmaya devam eder; yeni alanlar yoksa boş sayılır.
+Rapor şeması **2**, denetleyici `vf025-2` (düzeltme işareti farkı hata sayılmaz, WER eklendi). Eski raporlar okunmaya devam eder; yeni alanlar yoksa boş sayılır.
 
 - **Dil.** İstek `tr`, `en` veya `auto` taşır; verilmezse eskisi gibi `tr`. Türkçe normalizasyon İngilizce metne
   uygulanmaz (`voxforge/text/normalize_en.py`). `detected` yalnız `auto` istendiğinde doludur; açık dil seçilince

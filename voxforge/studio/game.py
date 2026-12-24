@@ -105,10 +105,11 @@ class GameVoice:
     # ---- batch -------------------------------------------------------------------------------
     def generate(self, slug: str, segment_ids: list[int] | None = None) -> int:
         """Queue missing or changed lines; finished and approved audio is left alone."""
-        items = store.lines(self._project(slug))
+        project = self._project(slug)
+        items = store.lines(project)
         wanted = items if segment_ids is None else [line for line in items if line["segment_id"] in set(segment_ids)]
         silent = sorted({line["character_id"] for line in wanted if line["voice_key"] is None})
-        if silent:
+        if silent and self.service._engine_spec(project.settings.engine_id)["needs_reference"]:  # deneme sesi referans kullanmaz
             raise StudioError(f"Önce şu karakterlere ses seçin: {', '.join(silent[:8])}")
         return self.service.start_segments(slug, [line["segment_id"] for line in wanted])
 

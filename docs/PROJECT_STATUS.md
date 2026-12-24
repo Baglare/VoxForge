@@ -14,11 +14,26 @@ XTTS-v2 ve Chatterbox V3 karşılaştırma için korunur. Her aşama ayrı PR'd�
 | Aşama | Durum |
 |---|---|
 | VF-018 Quality Director + Voice Takes | Main'de (#19). Bağımsız `voxforge/quality/` servisi (ses ölçümü + CPU Whisper), farklı tohumlu take'ler, seçim ve geri dönüş. Ayrıntı `docs/QUALITY_DIRECTOR.md` dosyasında. |
-| VF-019 VoxCPM2 → Studio | VF-019 dalında. Playground ve Studio aynı GPU worker'ını paylaşır. SQLite v4 kalite raporu, alternatif take ve seçim geçmişini saklar. Bölüm WAV'ı aktif take'leri kullanır. |
-| VF-020 Kitap içe aktarma | Bekliyor |
-| VF-021 Voice Design + karakter kütüphanesi | Bekliyor |
-| VF-022 Emotion Lab | Bekliyor |
-| VF-023 Ses editörü + export | Bekliyor |
+| VF-019 VoxCPM2 → Studio | Main'de. Playground ve Studio aynı GPU worker'ını paylaşır. SQLite v4 kalite raporu, alternatif take ve seçim geçmişini saklar. Bölüm WAV'ı aktif take'leri kullanır. |
+| VF-020 Kitap içe aktarma | Main'de |
+| VF-021 Voice Design + karakter kütüphanesi | Main'de |
+| VF-022 Emotion Lab | Main'de (#23), kör puanlama açık |
+| VF-023 Ses editörü + export | Main'de (#24) |
+
+### Stüdyo paketleri (VF-025 … VF-030)
+
+`vf-025-030-studio` dalındadır, main'e birleştirilmedi. "Modelsiz geçti" yalnız TEST sesi, gerçek FFmpeg ve otomatik testler demektir; ses kalitesi hakkında bir şey söylemez.
+
+| Paket | Modelsiz | Gerçek model | İnsan dinleme |
+|---|---|---|---|
+| VF-025 Dil duyarlı kalite denetimi | OFFLINE_PASS | NOT_RUN | NOT_RUN |
+| VF-026 Çevrimdışı model yönetimi | OFFLINE_PASS | Kurulu modeller READY_FOR_MODEL_TEST, yeni adaylar WAITING_MODEL | NOT_RUN |
+| VF-027 Game Voice Studio | OFFLINE_PASS | NOT_RUN | NOT_RUN |
+| VF-028 AI Director | OFFLINE_PASS (kurallar) | Yerel dil modeli NOT_RUN | NOT_RUN |
+| VF-029 Editör, kitap, dublaj | OFFLINE_PASS (gerçek FFmpeg) | Dublajda gerçek ASR NOT_RUN | NOT_RUN |
+| VF-030 Masaüstü | OFFLINE_PASS (pencere ve taşınabilir paket) | NOT_RUN | NOT_RUN |
+
+Kurulum dosyası (MSI/EXE) WAITING_RUNTIME. v1.0 etiketi, gerçek GPU ve dinleme kabulünden sonra kullanıcı kararıdır.
 
 ## 2. Tamamlanan bileşenler
 

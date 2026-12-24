@@ -305,6 +305,10 @@ class StudioService:
         except ValueError as exc:
             raise StudioError(str(exc)) from exc
 
+    def _quality_for(self, project: StudioProject) -> Any:
+        """The test voice only beeps: measure its sound, but never load the recogniser for it."""
+        return QualityDirector(None) if self.quality and project.settings.engine_id == "mock" else self.quality
+
     def check_take(self, slug: str, segment_id: int, cache_key: str, take_id: int) -> None:
         project = self.open(slug)
         item = self.take_view(slug, segment_id)
@@ -315,7 +319,7 @@ class StudioService:
             raise StudioError("Denetlenecek take bulunamadı.")
         path = Path(take["path"])
         reference, _ = project.synthesis_voice(item["voice_id"])
-        director = self.quality or QualityDirector(None)
+        director = self._quality_for(project) or QualityDirector(None)
         pauses = (take["synthesis"].get("join") or {}).get("pauses")
         try:
             if file_sha256(path) != take["sha256"]:
@@ -682,7 +686,7 @@ class StudioService:
                 assert self.engine_provider is not None
                 engine = self.engine_provider()
             worker = StudioWorker(
-                project, engine, self.quality, chapter_id=chapter_id, job_id=job_id,
+                project, engine, self._quality_for(project), chapter_id=chapter_id, job_id=job_id,
             )
             self._workers[slug] = worker
             worker.start()
