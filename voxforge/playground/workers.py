@@ -54,9 +54,19 @@ def bench_python(name: str) -> Path:
     return data_root() / "Environments" / f"VoxForge-bench-{name}" / "Scripts" / "python.exe"
 
 
+def main_python() -> Path:
+    """Main environment for XTTS. The portable app's own Python has no TTS package, so it uses the installed one."""
+    installed = data_root() / "Environments" / "VoxForge" / ".venv" / "Scripts" / "python.exe"
+    if (Path(sys.prefix) / "Lib" / "site-packages" / "TTS").is_dir() or not installed.is_file():
+        return Path(sys.executable)
+    return installed
+
+
 def engine_python(engine: str) -> Path:
-    if engine in ("xtts", "mock"):
-        return Path(sys.executable)  # ana .venv (Studio ile aynı XTTS kurulumu)
+    if engine == "mock":
+        return Path(sys.executable)
+    if engine == "xtts":
+        return main_python()  # ana .venv (Studio ile aynı XTTS kurulumu)
     if engine == "chatterbox-v3":
         return bench_python("chatterbox")
     if engine == "voxcpm2":
