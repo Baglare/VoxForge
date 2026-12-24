@@ -6,6 +6,9 @@ const TONE: Record<string, string> = { REAL_MODEL_PASS: "good", READY_FOR_MODEL_
 const ROLES: [string, string[]][] = [["Kullanılan motorlar", ["final", "legacy"]], ["Eklenebilir adaylar", ["candidate", "preview"]], ["Araştırma ve eş kayıtlar", ["research", "duplicate"]]];
 const CAPS: Record<string, string> = { clone: "Ses kopyalama", ultimate_clone: "Metinli kopyalama", voice_design: "Ses tasarımı", style_control: "Stil yönergesi", word_timestamps: "Kelime zamanı", streaming: "Akış" };
 
+const USE: Record<string, string> = { UNVERIFIED: "Ticari kullanım doğrulanmadı", NON_COMMERCIAL: "Ticari kullanıma kapalı", RESEARCH_ONLY: "Yalnız araştırma" };
+const license = (l: Dict) => [["Kod", l.code], ["ağırlık", l.weights], ["ses çözücü", l.codec]].filter(([, name]) => name).map(([part, name]) => `${part} ${name}`).join(", ") + `. ${USE[l.commercial_status] ?? l.commercial_status ?? "Belirtilmedi"}. ${l.note ?? ""}`;
+
 export function Models() {
   const { view, error, reload } = useView("models"), { state } = useApp(), { busy, run } = useAction();
   if (error && !view) return <Problem text={error} retry={reload} />;
@@ -24,17 +27,19 @@ export function Models() {
 function Model({ model, reload, loaded }: { model: Dict; reload(): Promise<void>; loaded: boolean }) {
   const { state } = useApp(), { busy, run } = useAction(), [folder, setFolder] = useState(model.folder ?? ""), [report, setReport] = useState<Dict | null>(null);
   const caps = Object.entries(CAPS).filter(([key]) => model.capabilities?.[key]).map(([, name]) => name), off = Object.entries(CAPS).filter(([key]) => !model.capabilities?.[key]).map(([, name]) => name);
+  const gone = model.problems?.filter((text: string) => text.startsWith("Eksik: ")) ?? [];
   const pick = (next: string | null) => run(async () => { setReport(await api(`models/${model.engine_variant}`, { action: "folder", folder: next })); await reload(); }, "Klasör kaydedildi");
   return (
     <details className="panel">
       <summary style={{ padding: 0 }}><span className="row" style={{ display: "inline-flex", width: "calc(100% - 24px)" }}><b className="grow" style={{ color: "var(--text)" }}>{model.label}</b>{loaded && <span className="warn">Bellekte</span>}<span className={TONE[model.status] ?? "muted"}>{model.status_label}</span></span></summary>
       <div className="split" style={{ marginTop: 12 }}>
         <div className="stack">
-          {model.problems?.map((text: string) => <p key={text} className={model.status === "INVALID" ? "bad" : "warn"}>{text}</p>)}
+          {gone.length > 0 && <p className="warn">{gone.length} dosya eksik ({bytes(model.missing_bytes)}). Adları aşağıda, Dosyalar bölümünde.</p>}
+          {model.problems?.filter((text: string) => !text.startsWith("Eksik: ")).map((text: string) => <p key={text} className={model.status === "INVALID" ? "bad" : "warn"}>{text}</p>)}
           {model.notes?.map((text: string) => <p key={text} className="muted">{text}</p>)}
           <dl className="facts">
             <dt>Kaynak</dt><dd>{model.source_url ?? "belirtilmedi"}</dd><dt>Sürüm</dt><dd>{model.revision ?? "belirtilmedi"}{model.quantization ? `, ${model.quantization}` : ""}</dd>
-            <dt>Lisans</dt><dd>{[model.license?.name ?? model.license?.id, model.license?.note ?? model.license?.notes].filter(Boolean).join(". ") || "belirtilmedi"}</dd>
+            <dt>Lisans</dt><dd>{license(model.license ?? {})}</dd>
             <dt>Diller</dt><dd>{model.languages?.map((key: string) => state.languages[key] ?? key).join(", ") || "yok"}</dd>
             <dt>Disk</dt><dd>{bytes(model.disk_bytes)}{model.missing_bytes ? `, eksik ${bytes(model.missing_bytes)}` : ""}</dd><dt>VRAM (tahmin)</dt><dd>{model.vram_estimate_mb ? `yaklaşık ${(model.vram_estimate_mb / 1024).toFixed(1).replace(".", ",")} GB, ölçülmedi` : "bilinmiyor"}</dd>
             <dt>Yapabildiği</dt><dd>{caps.join(", ") || "yok"}</dd><dt>Yapamadığı</dt><dd className="muted">{off.join(", ") || "yok"}</dd>

@@ -390,9 +390,23 @@ class ModelRegistry:
             "missing_bytes": sum(f["expected_size"] or 0 for f in missing),
             "vram_estimate_mb": manifest.get("vram_estimate_mb"),
             "problems": problems + ([] if status == BLOCKED else runtime_missing), "notes": [*(manifest.get("notes") or []), *notes],
-            "files": files, "setup": [self._expand(line) for line in manifest.get("setup") or []],
+            "files": files, "setup": [*self.download_commands(manifest, missing), *(self._expand(line) for line in manifest.get("setup") or [])],
             "last_run": run if status == REAL_MODEL_PASS else None, "user_file": manifest.get("user_file"),
         }
+
+    def download_commands(self, manifest: dict[str, Any], missing: list[dict[str, Any]]) -> list[str]:
+        """Text for the user to run by hand. VoxForge itself never runs these."""
+        absent, groups = {item["name"] for item in missing}, {}
+        for entry in manifest.get("files") or []:
+            if entry["relative_path"] in absent and entry.get("repo"):
+                groups.setdefault((entry["repo"], entry["revision"]), []).append(entry["relative_path"])
+        lines, repos = [], {entry.get("repo") for entry in manifest.get("files") or [] if not entry.get("fallback")}
+        for (repo, revision), names in groups.items():
+            folder, inner = self.folder(manifest), repo.rsplit("/", 1)[1]
+            if len(repos) > 1 and all(name.startswith(f"{inner}/") for name in names):  # iki depolu model: her depo kendi alt klasöründe
+                folder, names = folder / inner, [name[len(inner) + 1:] for name in names]
+            lines.append(f".\\.venv\\Scripts\\hf.exe download {repo} {' '.join(names)} --revision {revision} --local-dir {folder}")
+        return lines
 
     def list(self) -> list[dict[str, Any]]:
         return [self.check(variant) for variant in self.manifests()]

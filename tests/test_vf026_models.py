@@ -123,6 +123,13 @@ class RegistryTests(RegistryFixture):
         with self.assertRaises(ModelError):
             self.registry.select_path("voxcpm2", chosen)
 
+    def test_download_text_names_every_file_revision_and_folder(self) -> None:
+        wanted = self.registry.get("moss-nano-onnx")
+        lines = self.registry.download_commands(wanted, [{"name": item["relative_path"]} for item in wanted["files"]])
+        self.assertEqual(len(lines), 2)  # model ve ses çözücü ayrı depolardadır, her biri kendi alt klasörüne iner
+        self.assertIn(f"--revision {wanted['revision']} --local-dir", lines[0])
+        self.assertEqual(sum(line.split(" --revision ")[0].count(" ") - 2 for line in lines), len(wanted["files"]))
+
     def test_identity_separates_revision_quantization_and_device(self) -> None:
         base = manifest()
         ids = {
