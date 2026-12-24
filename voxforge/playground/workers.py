@@ -24,10 +24,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from voxforge.offline import OFFLINE_ENV
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKER_SCRIPT = REPO_ROOT / "scripts" / "playground" / "engine_worker.py"
 PROTOCOL_PREFIX = "@@VF "
-LOAD_TIMEOUT_SECONDS = 900.0  # ilk açılışta model önbellekten yüklenir; indirme gerekiyorsa uzun sürebilir
+LOAD_TIMEOUT_SECONDS = 900.0  # model yalnız yerel diskten yüklenir; soğuk disk yavaş olabilir
 SYNTH_TIMEOUT_SECONDS = 1800.0
 SHUTDOWN_GRACE_SECONDS = 20.0
 DEVICES = ("cuda", "cpu")
@@ -107,6 +109,7 @@ def worker_env(base: dict[str, str] | None = None, device: str = "cuda") -> dict
         env["PATH"] = prepend_path(env.get("PATH", ""), ffmpeg)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    env.update(OFFLINE_ENV)  # hiçbir worker model/tokenizer indiremez (voxforge.offline)
     return env
 
 

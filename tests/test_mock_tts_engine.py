@@ -61,10 +61,10 @@ class MockEngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 MockTTSEngine().tts_to_file(text=" \t", file_path=str(Path(temp) / "empty.wav"))
 
-    def test_non_turkish_language_rejected(self):
+    def test_unsupported_language_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(ValueError):
-                MockTTSEngine().tts_to_file(text="hello", language="en", file_path=str(Path(temp) / "en.wav"))
+                MockTTSEngine().tts_to_file(text="hallo", language="de", file_path=str(Path(temp) / "de.wav"))
 
 
 if __name__ == "__main__":

@@ -161,7 +161,7 @@ def join_wavs(
     trim: bool = False,
     match_loudness: bool = False,
     max_gain_db: float = MAX_GAIN_DB,
-) -> dict[str, float | list[float]]:
+) -> dict[str, float | list[float] | list[list[float]]]:
     """Write ``paths`` joined into ``out_path`` (atomic). ``pauses``: one value or one per gap."""
     if not paths:
         raise ValueError("Birleştirilecek parça yok.")
@@ -190,11 +190,17 @@ def join_wavs(
         handle.setnchannels(channels)
         handle.setsampwidth(2)
         handle.setframerate(rate)
+        position = 0
+        spans: list[list[float]] = []  # eklenen sessizliklerin çıktı içindeki yeri (VF-025 sınır kanıtı)
         for index, part in enumerate(parts):
             if index:
-                handle.writeframes(b"\x00" * int(rate * gaps[index - 1]) * channels * 2)
+                silence = int(rate * gaps[index - 1])
+                handle.writeframes(b"\x00" * silence * channels * 2)
+                spans.append([round(position / rate, 4), round((position + silence) / rate, 4)])
+                position += silence
             handle.writeframes(part.samples.tobytes())
+            position += len(part.samples) // channels
     os.replace(temporary, out_path)
     with wave.open(str(out_path), "rb") as handle:
         duration = handle.getnframes() / float(handle.getframerate())
-    return {"duration": duration, "gains_db": [round(gain, 2) for gain in gains], "pauses": gaps}
+    return {"duration": duration, "gains_db": [round(gain, 2) for gain in gains], "pauses": gaps, "spans": spans}

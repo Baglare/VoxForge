@@ -21,6 +21,7 @@ def worker_engine_spec(engine_id: str, env: dict[str, str] | None = None) -> dic
     return {
         "engine_id": engine_id,
         "model_id": f"{pin['model']}@{revision}",
+        "languages": ("tr", "en"),  # model kartında 30 dil var; VoxForge yalnız bu ikisini normalize edip denetler
         "needs_reference": True,
         "supports_presets": True,
     }
@@ -60,6 +61,7 @@ class WorkerEngineAdapter:
                 "style": controls.style or None,
                 "pauses": pauses,
                 "trim": plan.trim,
+                **({"language": request.language} if request.language != "tr" else {}),
             },
             device=caps.device,
         )
@@ -79,7 +81,8 @@ class WorkerEngineAdapter:
                 "seed": reply["seed"], "applied": reply.get("applied_settings"), "preset": request.preset,
                 "controls": asdict(controls) if is_vox else None, "sample_rate": sample_rate,
                 "audio_seconds": reply.get("audio_seconds"), "rtf": reply.get("rtf"),
-                "join": reply.get("join"), "vram_peak_mb": reply.get("vram_peak_mb"), "vram": reply.get("vram"),
+                "language": request.language,
+                "join": {**reply["join"], "boundaries": plan.boundaries} if reply.get("join") else None, "vram_peak_mb": reply.get("vram_peak_mb"), "vram": reply.get("vram"),
                 "model_loaded_now": reply.get("loaded_now"), "runtime": worker.get("runtime"),
             },
             reply.get("warnings", []),

@@ -15,6 +15,7 @@ import gradio as gr
 
 from app.ui_theme import section
 from voxforge.quality.checks import describe_report, summarize
+from voxforge.text import LANGUAGES
 from voxforge.studio.service import NARRATOR_LABEL, STATE_LABELS, StudioError, StudioService
 from voxforge.voices import DESIGN_PREFIX, is_design_key
 
@@ -202,13 +203,16 @@ def build_studio(
                 with gr.Group(elem_classes="vf-card"):
                     section("Yeni kitap", "Bir metin yapıştır veya kitap dosyanı yükle.")
                     new_name = gr.Textbox(label="Proje adı")
-                    new_text = gr.Textbox(label="Kitap metni", lines=4, placeholder="Seslendirilecek Türkçe metni yapıştırın.")
+                    new_text = gr.Textbox(label="Kitap metni", lines=4, placeholder="Seslendirilecek metni yapıştırın.")
                     new_document = gr.File(
                         label="veya kitap dosyası (TXT, DOCX, EPUB)", type="filepath", file_types=[".txt", ".docx", ".epub"],
                     )
                     gr.Markdown(
                         "TXT’de `Bölüm 1: Başlık` veya `# Başlık` kullanın. Paragrafları boş satırla ayırın.",
                         elem_classes="vf-hint",
+                    )
+                    new_language = gr.Dropdown(
+                        label="Metnin dili", choices=[(name, code) for code, name in LANGUAGES.items()], value="tr",
                     )
                     with gr.Accordion("Anlatıcı sesi ve okuma ayarları", open=False):
                         new_engine = gr.Dropdown(
@@ -436,12 +440,12 @@ def build_studio(
         )
         chapter_scope.input(lambda: gr.update(value=None, visible=False), outputs=preview_audio)
 
-        def on_create(name, text, document, profile_slug, upload, preset_label, lexicon_text, engine_id):
+        def on_create(name, text, document, profile_slug, upload, preset_label, lexicon_text, engine_id, language="tr"):
             try:
                 reference = resolve_reference(profile_slug or None, upload)
                 slug = service.create(
                     name, text, reference, preset_for(engine_id, preset_label), lexicon_text, engine_id=engine_id,
-                    document=Path(document) if document else None,
+                    document=Path(document) if document else None, language=language or "tr",
                 )
             except StudioError as exc:
                 return f"⚠️ {exc}", gr.update()
@@ -455,7 +459,7 @@ def build_studio(
 
         create_button.click(
             on_create,
-            inputs=[new_name, new_text, new_document, new_profile, new_upload, new_preset, new_lexicon, new_engine],
+            inputs=[new_name, new_text, new_document, new_profile, new_upload, new_preset, new_lexicon, new_engine, new_language],
             outputs=[create_status, project_dropdown],
         )
 

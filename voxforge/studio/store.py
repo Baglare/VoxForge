@@ -123,6 +123,10 @@ MIGRATIONS: dict[int, str] = {
     );
     CREATE INDEX segment_mix_stack ON segment_mix(segment_id, id);
     """,
+    # v8 (VF-025): per-line language; NULL = project language, so existing cache keys stay valid.
+    8: """
+    ALTER TABLE segment ADD COLUMN language TEXT;
+    """,
 }
 SCHEMA_VERSION = max(MIGRATIONS)
 

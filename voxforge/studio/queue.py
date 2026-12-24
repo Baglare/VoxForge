@@ -95,9 +95,10 @@ def process_job(
         with _Heartbeat(project, job):
             metadata = None
             pauses = None
+            language = job.get("language") or settings.language
             if isinstance(engine, WorkerEngineAdapter):
                 synthesis = engine.synthesize(
-                    SynthesisRequest(job["spoken_text"], temp_dir / "segment.wav", settings.language,
+                    SynthesisRequest(job["spoken_text"], temp_dir / "segment.wav", language,
                                      reference_path, preset),
                     seed=DEFAULT_SEED if seed is None else seed,
                     max_chars=settings.max_chars,
@@ -117,11 +118,13 @@ def process_job(
                     output_stem="segment",
                     reference_path=reference_path,
                     preset=preset,
-                    language=settings.language,
+                    language=language,
                     max_chars=settings.max_chars,
                 )
                 output = result["final_output_path"]
-            report = quality.check(output, job["spoken_text"], pauses, reference_path) if quality else None
+            report = quality.check(
+                output, job["spoken_text"], pauses, reference_path, language=language, join=(metadata or {}).get("join"),
+            ) if quality else None
             if report is not None:
                 report["wav"] = str(final_path)
             quality_json = json.dumps(report, ensure_ascii=False) if report is not None else None

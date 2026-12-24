@@ -7,7 +7,8 @@ Started by ``voxforge.quality.asr.AsrClient`` through the same ``EngineManager``
 as the TTS workers: JSON lines on stdin, replies on the original stdout prefixed with
 ``@@VF ``; library output goes to stderr.
 
-    -> {"cmd": "transcribe", "id": "...", "wav": "x.wav", "reference": "ref.wav" | null}
+    -> {"cmd": "transcribe", "id": "...", "wav": "x.wav", "reference": "ref.wav" | null,
+        "language": "tr" | "en" | "auto"}   (missing language = "tr", the VF-018 behaviour)
     <- {"event": "result", "id": "...", "ok": true, "text": "...", "words": [...],
         "seconds": ..., "similarity": 0.81 | null}
     -> {"cmd": "shutdown"}
@@ -26,6 +27,12 @@ import time
 import traceback
 from pathlib import Path
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from voxforge.offline import OFFLINE_ENV, install_network_guard  # noqa: E402
 
 PROTOCOL_PREFIX = "@@VF "
 ASR_MODEL = os.environ.get("VOXFORGE_QUALITY_ASR_MODEL", "large-v3")
@@ -57,9 +64,11 @@ class Recogniser:
         self._encoder = None
         self._embeddings: dict[tuple[str, int, float], Any] = {}
 
-    def transcribe(self, wav: str) -> dict[str, Any]:
+    def transcribe(self, wav: str, language: str = "tr") -> dict[str, Any]:
+        """``language="auto"`` lets Whisper detect it; only then is ``detected_language`` real."""
+        automatic = language == "auto"
         segments, info = self.model.transcribe(
-            wav, language="tr", beam_size=self.beam_size, vad_filter=False, word_timestamps=True, condition_on_previous_text=False
+            wav, language=None if automatic else language, beam_size=self.beam_size, vad_filter=False, word_timestamps=True, condition_on_previous_text=False
         )
         words, text, segment_info = [], [], []
         for segment in segments:
@@ -67,7 +76,12 @@ class Recogniser:
             segment_info.append({"avg_logprob": round(segment.avg_logprob, 3), "no_speech_prob": round(segment.no_speech_prob, 3)})
             for word in segment.words or []:
                 words.append({"word": word.word.strip(), "start": round(word.start, 3), "end": round(word.end, 3), "prob": round(word.probability, 3)})
-        return {"text": "".join(text).strip(), "words": words, "segments": segment_info, "duration": round(info.duration, 3)}
+        return {
+            "text": "".join(text).strip(), "words": words, "segments": segment_info, "duration": round(info.duration, 3),
+            "language": info.language,
+            "detected_language": info.language if automatic else None,
+            "language_probability": round(float(info.language_probability), 3) if automatic else None,
+        }
 
     # -- speaker similarity (ECAPA, same model as the VF-Q1 evaluation) ------------------------
     def _embedding(self, path: str):
@@ -121,6 +135,8 @@ def _sim_dir() -> Path:
 
 
 def serve(channel: Channel, device: str, beam_size: int) -> int:
+    os.environ.update(OFFLINE_ENV)
+    install_network_guard()
     try:
         started = time.perf_counter()
         recogniser = Recogniser(device, beam_size)
@@ -145,7 +161,7 @@ def serve(channel: Channel, device: str, beam_size: int) -> int:
             continue
         try:
             started = time.perf_counter()
-            reply: dict[str, Any] = {"ok": True, **recogniser.transcribe(request["wav"])}
+            reply: dict[str, Any] = {"ok": True, **recogniser.transcribe(request["wav"], request.get("language") or "tr")}
             reply["seconds"] = round(time.perf_counter() - started, 2)
             reply["similarity"] = None
             if request.get("reference"):

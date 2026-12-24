@@ -45,7 +45,7 @@ from voxforge.studio.design import DesignLibrary
 from voxforge.studio.project import ProjectSettings, StudioProject, file_sha256
 from voxforge.studio.queue import StudioWorker
 from voxforge.studio.store import DB_FILENAME
-from voxforge.text import LexiconEntry
+from voxforge.text import LANGUAGES, LanguageError, LexiconEntry, validate_language
 from voxforge.text.dialogue import dialogue_hint, speaker_label
 
 REFERENCE_FILENAME = "reference.wav"
@@ -75,9 +75,12 @@ def slugify(name: str) -> str:
 
 
 def parse_lexicon(text: str) -> list[LexiconEntry]:
-    """One entry per line: ``kelime = okunuş``. Lines starting with ``#`` are ignored."""
+    """One entry per line: ``kelime = okunuş``. Lines starting with ``#`` are ignored.
+
+    ``[en] kelime = okunuş`` applies only to lines in that language.
+    """
     entries: list[LexiconEntry] = []
-    seen: set[tuple[str, bool]] = set()
+    seen: set[tuple[str, bool, str]] = set()
     for number, raw in enumerate((text or "").splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -85,6 +88,12 @@ def parse_lexicon(text: str) -> list[LexiconEntry]:
         if "=" not in line:
             raise StudioError(f"Sözlük satırı {number}: 'kelime = okunuş' biçiminde olmalı.")
         word, spoken = (part.strip() for part in line.split("=", 1))
+        language = ""
+        tag = re.match(r"\[([A-Za-z-]+)\]\s*", word)
+        if tag:
+            language, word = tag.group(1).lower(), word[tag.end():]
+            if language not in LANGUAGES:
+                raise StudioError(f"Sözlük satırı {number}: bilinmeyen dil [{language}].")
         mode = word[:1]
         if mode in ("!", "~"):
             word = word[1:].strip()
@@ -92,11 +101,11 @@ def parse_lexicon(text: str) -> list[LexiconEntry]:
         if not word or not spoken:
             raise StudioError(f"Sözlük satırı {number}: kelime ve okunuş boş olamaz.")
         exact = mode == "!" or (mode != "~" and word != word.lower())
-        key = (word if exact else word.casefold(), exact)
+        key = (word if exact else word.casefold(), exact, language)
         if key in seen:
             raise StudioError(f"Sözlük satırı {number}: yinelenen giriş: {word}")
         seen.add(key)
-        entries.append(LexiconEntry(word=word, spoken=spoken, case_sensitive=exact))
+        entries.append(LexiconEntry(word=word, spoken=spoken, case_sensitive=exact, language=language))
     return entries
 
 
@@ -173,6 +182,7 @@ class StudioService:
         *,
         engine_id: str | None = None,
         document: Path | None = None,
+        language: str = "tr",
     ) -> str:
         name = (name or "").strip()
         if not name:
@@ -182,6 +192,7 @@ class StudioService:
         if document is None and not (text or "").strip():
             raise StudioError("Metin boş olamaz.")
         spec = self._engine_spec(engine_id)
+        self._validate_language(spec, language)
         if spec["needs_reference"] and (reference is None or not Path(reference).is_file()):
             raise StudioError(f"{spec['engine_id']} motoru referans ses gerektirir; profil seçin veya ses yükleyin.")
         entries = parse_lexicon(lexicon_text)
@@ -206,6 +217,7 @@ class StudioService:
                 model_id=spec["model_id"],
                 reference_path=str(reference_path) if reference_path else None,
                 preset=dict(preset or {}) if spec["supports_presets"] else {},
+                language=language,
                 max_chars=VARIANTS[spec["engine_id"]].max_chars,
             )
             if book:
@@ -259,7 +271,7 @@ class StudioService:
 
     def lexicon_text(self, slug: str) -> str:
         return "\n".join(
-            f"{'!' if entry.case_sensitive else '~'} {entry.word} = {entry.spoken}"
+            f"{f'[{entry.language}] ' if entry.language else ''}{'!' if entry.case_sensitive else '~'} {entry.word} = {entry.spoken}"
             for entry in self.open(slug).settings.lexicon_entries()
         )
 
@@ -303,7 +315,10 @@ class StudioService:
         try:
             if file_sha256(path) != take["sha256"]:
                 raise ValueError("Take'in WAV dosyası değişmiş.")
-            report = director.check(path, item["spoken_text"], pauses, Path(reference) if reference else None)
+            report = director.check(
+                path, item["spoken_text"], pauses, Path(reference) if reference else None,
+                language=item["language"], join=take["synthesis"].get("join"),
+            )
             project.save_quality(item, take, report)
         except (OSError, ValueError) as exc:
             raise StudioError(str(exc)) from exc
@@ -315,6 +330,25 @@ class StudioService:
             self.open(slug).update_segment_text(segment_id, text)
         except ValueError as exc:
             raise StudioError(str(exc)) from exc
+
+    @staticmethod
+    def _validate_language(spec: dict[str, Any], language: str) -> None:
+        try:
+            validate_language(language)
+        except LanguageError as exc:
+            raise StudioError(str(exc)) from exc
+        if language not in spec["languages"]:
+            raise StudioError(f"{spec['engine_id']} bu dili desteklemiyor: {LANGUAGES[language]}.")
+
+    def set_language(self, slug: str, segment_ids: list[int], language: str | None) -> int:
+        """Language override of selected lines; ``None``/"" returns them to the project language."""
+        project = self.open(slug)
+        if language:
+            self._validate_language(self._engine_spec(project.settings.engine_id), language)
+        try:
+            return project.set_language(segment_ids, language or None)
+        except KeyError as exc:
+            raise StudioError("Segment bulunamadı.") from exc
 
     def set_spoken(self, slug: str, segment_id: int, spoken: str) -> None:
         try:

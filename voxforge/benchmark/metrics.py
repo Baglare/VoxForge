@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from voxforge.text import normalize_text
+from voxforge.text import DEFAULT_LANGUAGE, normalize_text
 
 _TR_LOWER = str.maketrans({"I": "ı", "İ": "i"})
 _NON_TEXT = re.compile(r"[^\wçğıöşüâîû ]+")
@@ -26,10 +26,13 @@ MAX_SECONDS_PER_CHAR = 0.16
 EXTRA_SPEECH_INSERTION_RATIO = 0.15
 
 
-def normalize_for_cer(text: str) -> str:
-    """Lowercase (Turkish dotted/dotless i), digits to words, punctuation removed."""
-    spoken = normalize_text(text or "").spoken
-    lowered = spoken.translate(_TR_LOWER).lower()
+def normalize_for_cer(text: str, language: str = DEFAULT_LANGUAGE) -> str:
+    """Lowercase, digits to words, punctuation removed; Turkish dotted/dotless i only for ``tr``."""
+    spoken = normalize_text(text or "", language=language).spoken
+    if language == "en":
+        lowered = re.sub(r"(?<=\w)['’](?=\w)", "", spoken.lower())  # "don't" ve "dont" aynı söyleyiş
+    else:
+        lowered = spoken.translate(_TR_LOWER).lower()
     lowered = lowered.replace("'", " ").replace("’", " ").replace("_", " ")
     return _SPACES.sub(" ", _NON_TEXT.sub(" ", lowered)).strip()
 
@@ -78,8 +81,10 @@ def edit_counts(reference: str, hypothesis: str) -> EditCounts:
     return EditCounts(subs, dels, ins, len(ref))
 
 
-def score_transcript(spoken_text: str, transcript: str) -> dict[str, float | int | bool]:
-    counts = edit_counts(normalize_for_cer(spoken_text), normalize_for_cer(transcript))
+def score_transcript(
+    spoken_text: str, transcript: str, language: str = DEFAULT_LANGUAGE,
+) -> dict[str, float | int | bool]:
+    counts = edit_counts(normalize_for_cer(spoken_text, language), normalize_for_cer(transcript, language))
     return {
         "cer": round(counts.cer, 4),
         "substitutions": counts.substitutions,
@@ -90,8 +95,10 @@ def score_transcript(spoken_text: str, transcript: str) -> dict[str, float | int
     }
 
 
-def duration_check(spoken_text: str, duration_s: float | None) -> dict[str, float | bool | None]:
-    characters = len(normalize_for_cer(spoken_text).replace(" ", "")) or 1
+def duration_check(
+    spoken_text: str, duration_s: float | None, language: str = DEFAULT_LANGUAGE,
+) -> dict[str, float | bool | None]:
+    characters = len(normalize_for_cer(spoken_text, language).replace(" ", "")) or 1
     if not duration_s:
         return {"seconds_per_char": None, "too_short": True, "too_long": False}
     per_char = duration_s / characters

@@ -44,6 +44,7 @@ def recipe_from_record(record: dict[str, Any]) -> dict[str, Any]:
         "reference": record.get("reference"),
         "reference_text": record.get("reference_text"),
         "normalize": settings.get("normalize", True),
+        "language": record.get("language") or "tr",
         "device": record.get("device") if record.get("engine") != "mock" else "cuda",
         "controls": settings.get("controls"),
         "preset": settings.get("preset"),
@@ -75,6 +76,7 @@ class PlaygroundQuality:
             reference_text=recipe.get("reference_text"),
             controls=controls if controls is not None and recipe["variant"] in ("voxcpm2", "voxcpm2-ultimate") else None,
             preset_key=recipe.get("preset"),
+            language=recipe.get("language") or "tr",
         )
 
     # -- reports --------------------------------------------------------------------------
@@ -108,6 +110,7 @@ class PlaygroundQuality:
         report = self.director.check(
             Path(record["wav"]), record.get("spoken_text") or record.get("text") or "",
             (record.get("join") or {}).get("pauses"), Path(reference) if reference else None,
+            language=record.get("language") or "tr", join=record.get("join"),
         )
         report["record_id"] = record_id
         write_json_atomic(self.report_path(record_id), report)

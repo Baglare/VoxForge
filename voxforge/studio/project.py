@@ -24,7 +24,7 @@ from voxforge.quality.takes import derive_seeds
 from voxforge.runs import utc_now_iso
 from voxforge.studio.book import Chapter
 from voxforge.studio.store import ProjectStore
-from voxforge.text import NORMALIZER_VERSION, LexiconEntry, normalize_text, prepare_segments
+from voxforge.text import NORMALIZER_VERSIONS, LexiconEntry, normalize_text, prepare_segments, validate_language
 
 ADAPTER_VERSION = "1"
 # A running job whose heartbeat is older than this is considered abandoned (crash/kill).
@@ -96,6 +96,7 @@ class StudioProject:
     ) -> "StudioProject":
         store = ProjectStore(folder)
         entries = list(lexicon)
+        settings.language = validate_language(settings.language)
         settings.lexicon = [asdict(entry) for entry in entries]
         now = utc_now_iso()
         with store.transaction() as db:
@@ -114,7 +115,7 @@ class StudioProject:
                 body = chapter.text
                 if chapter.has_heading:
                     body = chapter.title + "\n\n" + body
-                for item in prepare_segments(body, settings.max_chars, entries, protect_names=bool(source_format)):
+                for item in prepare_segments(body, settings.max_chars, entries, protect_names=bool(source_format), language=settings.language):
                     segment = item.segment
                     source = body[segment.start:segment.end] if source_format else segment.text
                     db.execute(
@@ -255,8 +256,10 @@ class StudioProject:
         settings: ProjectSettings | None = None,
         voice_key: str | None = None,
         voices: dict[str, dict[str, Any]] | None = None,
+        language: str | None = None,
     ) -> str:
         settings = settings or self.settings
+        language = language or settings.language
         reference, preset = self.synthesis_voice(voice_key, voices, settings)
         payload = {
             "spoken_text": spoken_text,
@@ -264,9 +267,9 @@ class StudioProject:
             "model_id": settings.model_id,
             "reference_sha256": self.reference_hash(reference, use_project_default=False),
             "preset": preset,
-            "language": settings.language,
+            "language": language,
             "max_chars": settings.max_chars,
-            "normalizer_version": NORMALIZER_VERSION,
+            "normalizer_version": NORMALIZER_VERSIONS[language],
             "adapter_version": ADAPTER_VERSION,
         }
         canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -298,7 +301,7 @@ class StudioProject:
             rows = db.execute(query + " ORDER BY segment.ord", params)
             result = []
             for row in rows:
-                key = self.cache_key(row["spoken_text"], settings, row["voice_id"], voices)
+                key = self.cache_key(row["spoken_text"], settings, row["voice_id"], voices, row["language"])
                 _, preset = self.synthesis_voice(row["voice_id"], voices, settings)
                 artifact = db.execute(
                     """SELECT a.id, COALESCE(t.path, a.path) AS path,
@@ -339,6 +342,8 @@ class StudioProject:
                         "source_text": row["source_text"],
                         "spoken_text": row["spoken_text"],
                         "transformations": json.loads(row["transformations_json"]),
+                        "language": row["language"] or settings.language,
+                        "language_override": row["language"],
                         "voice_id": row["voice_id"],
                         "voice_name": voices[row["voice_id"]]["name"] if row["voice_id"] in voices else None,
                         "preset": preset,
@@ -457,7 +462,7 @@ class StudioProject:
         with self.store.transaction() as db:
             if db.execute("SELECT source_format FROM project WHERE id = 1").fetchone()[0]:
                 raise ValueError("İçe aktarılan kaynak metin sabittir. Okunacak metni düzenleyin.")
-            normalization = normalize_text(" ".join(source_text.split()), self._read_settings(db).lexicon_entries())
+            normalization = self._normalize(db, segment_id, " ".join(source_text.split()))
             updated = db.execute(
                 "UPDATE segment SET source_text = ?, spoken_text = ?, transformations_json = ?, updated_at = ?,"
                 " pronunciation_source = NULL"
@@ -477,6 +482,42 @@ class StudioProject:
                 (utc_now_iso(), segment_id),
             )
         return normalization.spoken
+
+    def _normalize(self, db, segment_id: int, text: str):
+        settings = self._read_settings(db)
+        row = db.execute("SELECT language FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        return normalize_text(text, settings.lexicon_entries(), (row and row["language"]) or settings.language)
+
+    def set_language(self, segment_ids: Iterable[int], language: str | None) -> int:
+        """Line language (``None`` = project language). A manual reading is kept as written."""
+        language = validate_language(language) if language else None
+        changed = 0
+        now = utc_now_iso()
+        with self.store.transaction() as db:
+            settings = self._read_settings(db)
+            entries = settings.lexicon_entries()
+            for segment_id in segment_ids:
+                row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Segment yok: {segment_id}")
+                if row["language"] == language:
+                    continue
+                spoken, transformations = row["spoken_text"], row["transformations_json"]
+                if not any(item.get("rule") == "manual" for item in json.loads(transformations)):
+                    result = normalize_text(
+                        " ".join((row["pronunciation_source"] or row["source_text"]).split()), entries, language or settings.language,
+                    )
+                    spoken, transformations = result.spoken, _transformations_json(result)
+                db.execute(
+                    "UPDATE segment SET language = ?, spoken_text = ?, transformations_json = ?, updated_at = ? WHERE id = ?",
+                    (language, spoken, transformations, now, segment_id),
+                )
+                db.execute(
+                    "UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'",
+                    (now, segment_id),
+                )
+                changed += 1
+        return changed
 
     def set_spoken_text(self, segment_id: int, spoken_text: str) -> None:
         """Manual pronunciation override; the original text stays as written."""
@@ -505,15 +546,16 @@ class StudioProject:
             settings.lexicon = [asdict(entry) for entry in entries]
             now = utc_now_iso()
             rows = db.execute(
-                "SELECT id, source_text, spoken_text, transformations_json, pronunciation_source FROM segment"
+                "SELECT id, source_text, spoken_text, transformations_json, pronunciation_source, language FROM segment"
             )
             for segment in rows:
                 if any(item.get("rule") == "manual" for item in json.loads(segment["transformations_json"])):
                     continue
                 text = " ".join((segment["pronunciation_source"] or segment["source_text"]).split())
-                if normalize_text(text, previous).spoken != segment["spoken_text"]:
+                language = segment["language"] or settings.language
+                if normalize_text(text, previous, language).spoken != segment["spoken_text"]:
                     continue  # legacy projects can have overridden readings without provenance
-                result = normalize_text(text, entries)
+                result = normalize_text(text, entries, language)
                 if result.spoken != segment["spoken_text"]:
                     changed += 1
                     db.execute(
@@ -628,7 +670,8 @@ class StudioProject:
         with self.store.transaction() as db:
             _recover_stale_jobs(db, job_id)
             row = db.execute(
-                "SELECT job.id, job.segment_id, job.cache_key, job.attempts, job.seed, segment.spoken_text, segment.voice_id"
+                "SELECT job.id, job.segment_id, job.cache_key, job.attempts, job.seed, segment.spoken_text, segment.voice_id,"
+                " segment.language"
                 " FROM job JOIN segment ON segment.id = job.segment_id"
                 " WHERE job.status = 'queued' AND (? OR job.seed IS NULL) AND (? IS NULL OR segment.chapter_id = ?)"
                 " AND (? IS NULL OR job.id = ?)"
@@ -642,7 +685,8 @@ class StudioProject:
                 " worker_id = ?, heartbeat_at = ? WHERE id = ?",
                 (utc_now_iso(), self.worker_id, time.time(), row["id"]),
             )
-            return {**dict(row), "worker_id": self.worker_id}
+            language = row["language"] or self._read_settings(db).language
+            return {**dict(row), "language": language, "worker_id": self.worker_id}
 
     def heartbeat(self, job: dict[str, Any]) -> bool:
         """Extend the lease; False means the job was taken away (recovered by someone else)."""
@@ -718,8 +762,8 @@ class StudioProject:
 
     def current_key_for(self, segment_id: int) -> str | None:
         with self.store.connect() as db:
-            row = db.execute("SELECT spoken_text, voice_id FROM segment WHERE id = ?", (segment_id,)).fetchone()
-        return self.cache_key(row["spoken_text"], voice_key=row["voice_id"]) if row else None
+            row = db.execute("SELECT spoken_text, voice_id, language FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        return self.cache_key(row["spoken_text"], voice_key=row["voice_id"], language=row["language"]) if row else None
 
     def set_spoken_from_text(self, segment_id: int, text: str) -> str:
         """Normalise ``text`` into the segment's spoken text, keeping the original source (e.g. drop a speaker label)."""
@@ -727,7 +771,7 @@ class StudioProject:
         if not source:
             raise ValueError("Okunacak metin bos olamaz.")
         with self.store.transaction() as db:
-            normalization = normalize_text(source, self._read_settings(db).lexicon_entries())
+            normalization = self._normalize(db, segment_id, source)
             if not db.execute(
                 """UPDATE segment SET spoken_text = ?, transformations_json = ?, updated_at = ?,
                                       pronunciation_source = ? WHERE id = ?""",

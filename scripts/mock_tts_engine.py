@@ -18,6 +18,7 @@ from typing import Any
 SAMPLE_RATE = 24_000
 SAMPLE_WIDTH = 2
 CHANNELS = 1
+LANGUAGES = ("tr", "en")
 
 
 class MockTTSEngine:
@@ -42,8 +43,8 @@ class MockTTSEngine:
     ) -> str:
         if not text or not text.strip():
             raise ValueError("Mock TTS cannot synthesize empty text.")
-        if language != "tr":
-            raise ValueError("Mock TTS only accepts 'tr' in this VoxForge fixture.")
+        if language not in LANGUAGES:
+            raise ValueError(f"Mock TTS only accepts {', '.join(LANGUAGES)} in this VoxForge fixture.")
         if self.fail_on_substring and self.fail_on_substring in text:
             raise RuntimeError("Injected Mock TTS failure")
 

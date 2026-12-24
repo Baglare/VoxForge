@@ -20,8 +20,8 @@ from voxforge.engines.base import (
 XTTS_MODEL_ID = "tts_models/multilingual/multi-dataset/xtts_v2"
 MOCK_MODEL_ID = "mock-sine-v1"
 ENGINE_SPECS: dict[str, dict[str, Any]] = {
-    "mock": {"model_id": MOCK_MODEL_ID, "needs_reference": False, "supports_presets": False},
-    "xtts": {"model_id": XTTS_MODEL_ID, "needs_reference": True, "supports_presets": True},
+    "mock": {"model_id": MOCK_MODEL_ID, "languages": ("tr", "en"), "needs_reference": False, "supports_presets": False},
+    "xtts": {"model_id": XTTS_MODEL_ID, "languages": ("tr", "en"), "needs_reference": True, "supports_presets": True},
 }
 
 __all__ = [

@@ -280,7 +280,7 @@ FAKE_ASR_WORKER = textwrap.dedent(
     class Fake:
         def __init__(self, device, beam_size):
             self.info = {{"model": "fake-whisper", "visible_gpu": os.environ.get("CUDA_VISIBLE_DEVICES")}}
-        def transcribe(self, wav):
+        def transcribe(self, wav, language="tr"):
             return {{"text": "merhaba dünya", "words": [{{"word": "merhaba", "start": 0.0, "end": 0.4, "prob": 0.9}}], "segments": [], "duration": 1.0}}
         def similarity(self, reference, wav):
             return 0.77

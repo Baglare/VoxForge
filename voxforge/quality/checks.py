@@ -19,7 +19,12 @@ clip is too short or ends abruptly). The verdict keeps "suspect" separate from "
 - ``ok``: nothing beyond low-confidence minor notes;
 - ``suspect``: listen and decide; nothing is changed automatically;
 - ``problem``: at least one major finding with high confidence; only this verdict allows
-  automatic alternatives (``retake_recommended``).
+  automatic alternatives (``retake_recommended``);
+- ``audio_only``: the waveform looks clean but nothing compared the speech with the text
+  (no ASR). It is never shown as a pass (VF-025).
+
+VF-025: text rules follow the language of the line (``tr``/``en``) and every inner silence is
+placed at a text boundary (``quality.pauses``), so a gap inside a word is found at CER 0.
 """
 
 from __future__ import annotations
@@ -37,12 +42,23 @@ from voxforge.playground.rhythm import (
     pauses,
     read_pcm16_mono,
     split_sentences,
-    syllables,
     voiced_mask,
 )
+from voxforge.quality.pauses import (
+    DIGITAL_SHARE,
+    SAFE_BOUNDARIES,
+    UNPLACED_PAUSE_SECONDS,
+    WORD_GAP_CLEAR_SECONDS,
+    WORD_GAP_SECONDS,
+    PauseEvidence,
+    locate_pauses,
+    planned_pauses,
+    text_boundary,
+)
+from voxforge.text.languages import AUTO, DEFAULT_LANGUAGE, LANGUAGES, guess_language, syllable_count, validate_language
 
-CHECKER_VERSION = "vf018-3"
-SCHEMA_VERSION = 1
+CHECKER_VERSION = "vf025-1"
+SCHEMA_VERSION = 2  # 2: language, scope, pauses, LUFS/true peak, "audio_only" (docs/QUALITY_DIRECTOR.md)
 
 # Eşikler (gerekçeleri docs/QUALITY_DIRECTOR.md'de).
 ASR_UNSURE_PROB = 0.6  # kelime olasılığı bunun altındaysa ASR emin değil
@@ -52,6 +68,10 @@ HIGH_CER = 0.15  # emin bir ASR ile toplam karakter hata oranı
 SHORT_FUNCTION_WORD_CHARS = 3  # "ve", "de", "bir": tek başına düşmesi çoğu zaman ASR
 RATE_FAST = 9.5  # hece/sn; VoxCPM2 mimo ~6-8 (VF-016 ölçümü)
 RATE_SLOW = 3.5
+# İngilizce hece sayısı tahmindir ve bu makinede ölçülmüş bir eşik yok: yalnız uç değerler, düşük güvenle.
+RATE_LIMITS = {"tr": (RATE_SLOW, RATE_FAST, "medium"), "en": (2.0, 8.5, "low")}
+ABRUPT_START_SECONDS = 0.02
+ABRUPT_START_LEVEL = 0.25  # ilk 5 ms, tepe seviyenin bu oranını aşarsa başlangıç kesilmiş olabilir
 MIN_VOICED_SECONDS = 0.25
 LONG_SILENCE_SECONDS = 1.0  # duraklama istenmemişse cümle içi en uzun sessizlik
 LONG_SILENCE_MARGIN = 0.6  # istenen duraklamanın üstüne tolerans
@@ -72,6 +92,7 @@ VERDICT_LABELS = {
     "ok": "Başarılı",
     "suspect": "Şüpheli (dinleyip karar verin)",
     "problem": "Sorunlu (yüksek güven)",
+    "audio_only": "Yalnız ses ölçümü temiz (metin doğrulanmadı)",
     "unchecked": "Denetlenmedi",
 }
 CODE_LABELS = {
@@ -97,6 +118,12 @@ CODE_LABELS = {
     "identity_drift": "Ses kimliği kayması şüphesi",
     "unheard_speech": "Tanınmayan konuşma",
     "high_cer": "Yüksek metin hatası",
+    "mid_word_pause": "Kelime ortasında kesinti",
+    "misplaced_pause": "Yanlış yerde montaj sessizliği",
+    "unexpected_pause": "Noktalama olmayan yerde boşluk",
+    "pause_unverified": "Konumu doğrulanamayan boşluk",
+    "abrupt_start": "Ani başlangıç",
+    "language_mismatch": "Farklı dil algılandı",
 }
 
 
@@ -122,26 +149,36 @@ class Token:
     start: float | None = None
     end: float | None = None
     sentence: int | None = None
+    boundary: str | None = None  # bu kelimeden sonraki sınır: sentence | clause | word (None = bilinmiyor)
 
 
 # ---- tokens and alignment -----------------------------------------------------------------
-def reference_tokens(spoken_text: str) -> tuple[list[Token], list[str]]:
-    """Normalised words of the expected text, each tagged with its sentence index."""
+def reference_tokens(spoken_text: str, language: str = DEFAULT_LANGUAGE) -> tuple[list[Token], list[str]]:
+    """Normalised words of the expected text, each tagged with its sentence and the boundary after it."""
     sentences = split_sentences(spoken_text) or [spoken_text]
-    tokens = [
-        Token(word, sentence=index)
-        for index, sentence in enumerate(sentences)
-        for word in normalize_for_cer(sentence).split()
-    ]
+    tokens: list[Token] = []
+    for index, sentence in enumerate(sentences):
+        words = normalize_for_cer(sentence, language).split()
+        marked = [
+            (piece, text_boundary(raw) if position == len(pieces) - 1 else "word")
+            for raw in sentence.split()
+            for pieces in [normalize_for_cer(raw, language).split()]
+            for position, piece in enumerate(pieces)
+        ]
+        if [piece for piece, _ in marked] != words:  # sayı/tarih birden çok parçaya yayılıyor: sınırlar bilinmiyor
+            marked = [(word, None) for word in words]
+        if marked:
+            marked[-1] = (marked[-1][0], "sentence")
+        tokens += [Token(word, sentence=index, boundary=boundary) for word, boundary in marked]
     return tokens, sentences
 
 
-def hypothesis_tokens(words: Iterable[dict[str, Any]]) -> list[Token]:
+def hypothesis_tokens(words: Iterable[dict[str, Any]], language: str = DEFAULT_LANGUAGE) -> list[Token]:
     """ASR words -> normalised tokens ("5" becomes "beş"; each piece keeps the word's probability)."""
     tokens: list[Token] = []
     for word in words:
         prob = word.get("prob", word.get("probability"))
-        for piece in normalize_for_cer(str(word.get("word", ""))).split():
+        for piece in normalize_for_cer(str(word.get("word", "")), language).split():
             tokens.append(Token(piece, None if prob is None else float(prob), word.get("start"), word.get("end")))
     return tokens
 
@@ -214,6 +251,10 @@ class AudioFacts:
     clip_fraction: float | None
     readable: bool = True
     mask: list[bool] = field(default_factory=list)  # 20 ms çerçeve: konuşma var mı
+    digital: list[bool] = field(default_factory=list)  # her duraklama tam sıfır örnek mi (montaj sessizliği)
+    onset_level: float = 0.0  # ilk 5 ms tepe / genel tepe
+    lufs: float | None = None
+    true_peak_dbtp: float | None = None
 
 
 def audio_facts(path: Path) -> AudioFacts:
@@ -234,17 +275,40 @@ def audio_facts(path: Path) -> AudioFacts:
         first, last, mean_db = len(mask), len(mask) - 1, None
     # Sessizlik eşiği tepe seviyeye görelidir; neredeyse sessiz bir dosyada "konuşma" sayılmasın.
     voiced_seconds = sum(mask) * FRAME_SECONDS if peak > 10 ** (-50 / 20) else 0.0
+    found = pauses(mask)
+    onset = max((abs(v) for v in samples[: max(1, int(rate * 0.005))]), default=0.0)
+    lufs, true_peak = _loudness(samples, rate) if voiced_seconds else (None, None)
     return AudioFacts(
         duration=round(duration, 3),
         voiced_seconds=round(voiced_seconds, 3),
         leading_silence=round(first * FRAME_SECONDS, 3),
         trailing_silence=round(max(0.0, duration - (last + 1) * FRAME_SECONDS), 3),
-        pauses=pauses(mask),
+        pauses=found,
         mean_dbfs=mean_db,
         peak_dbfs=round(20 * math.log10(peak), 2) if peak > 0 else None,
         clip_fraction=round(sum(1 for v in samples if abs(v) >= CLIP_LEVEL) / len(samples), 6) if samples else None,
         mask=mask if voiced_seconds else [],
+        digital=[_is_digital(samples, rate, start, end) for start, end in found],
+        onset_level=round(onset / peak, 3) if peak else 0.0,
+        lufs=lufs,
+        true_peak_dbtp=true_peak,
     )
+
+
+def _is_digital(samples: list[float], rate: int, start: float, end: float) -> bool:
+    block = samples[int(start * rate) : int(end * rate)]
+    return bool(block) and sum(1 for value in block if value == 0.0) / len(block) >= DIGITAL_SHARE
+
+
+def _loudness(samples: list[float], rate: int) -> tuple[float | None, float | None]:
+    try:
+        import numpy as np
+
+        from voxforge.audio.loudness import integrated_lufs, true_peak_dbtp
+    except ImportError:  # numpy/scipy olmayan ortamda LUFS "ölçülmedi" kalır
+        return None, None
+    data = np.asarray(samples)
+    return integrated_lufs(data, rate), true_peak_dbtp(data)
 
 
 def _unreadable() -> AudioFacts:
@@ -259,27 +323,41 @@ def evaluate(
     asr_text: str | None = None,
     intended_pauses: list[float] | None = None,
     asr_info: dict[str, Any] | None = None,
+    *,
+    language: str = DEFAULT_LANGUAGE,
+    join: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Quality report for one utterance.
 
     ``words`` are ASR words with ``word``/``start``/``end``/``prob``; ``None`` means the ASR
-    was not run (audio checks only, verdict never better than what audio alone shows).
+    was not run (audio checks only, verdict never better than ``audio_only``).
     ``intended_pauses`` are the pauses the engine inserted on purpose (narration pacing), so
-    they are not reported as long silences and are excluded from the speaking rate.
+    they are not reported as long silences and are excluded from the speaking rate. ``join``
+    (``audio_join`` report with ``spans``/``boundaries``) also says *where* they are.
+    ``language`` is the language of the text; ``auto`` uses the one the ASR detected.
     """
+    info = dict(asr_info or {})
+    requested = validate_language(language, allow_auto=True)
+    used, language_source = _text_language(requested, info.get("detected_language"), spoken_text)
     facts = audio_facts(Path(audio_path))
-    ref_tokens, sentences = reference_tokens(spoken_text)
+    ref_tokens, sentences = reference_tokens(spoken_text, used)
     intended = [float(p) for p in (intended_pauses or []) if p]
     findings: list[Finding] = []
     metrics: dict[str, Any] = {"duration": facts.duration, "voiced_seconds": facts.voiced_seconds}
 
-    findings += _audio_findings(facts, spoken_text, intended, metrics)
+    findings += _audio_findings(facts, spoken_text, intended, metrics, used)
     asr_checked = words is not None
+    hyp: list[Token] = []
     if asr_checked:
+        hyp = hypothesis_tokens(words or [], used)
         audio_codes = {f.code for f in findings}
-        findings += _asr_findings(ref_tokens, hypothesis_tokens(words or []), facts, metrics, asr_text or "", spoken_text, audio_codes)
+        findings += _asr_findings(ref_tokens, hyp, facts, metrics, asr_text or "", spoken_text, audio_codes, used)
+        findings += _language_findings(requested, used, info)
+    ops = align([t.text for t in ref_tokens], [t.text for t in hyp]) if hyp else []
+    located = locate_pauses(facts.pauses, facts.digital, ref_tokens, hyp, ops, planned_pauses(join), facts.mask, FRAME_SECONDS)
+    findings += _pause_findings(located, ref_tokens, bool(hyp))
 
-    verdict = _verdict(findings)
+    verdict = final_verdict(findings, asr_checked)
     problem_sentences = sorted({f.sentence for f in findings if f.sentence is not None and _counts(f)})
     return {
         "schema_version": SCHEMA_VERSION,
@@ -288,12 +366,87 @@ def evaluate(
         "verdict_label": VERDICT_LABELS[verdict],
         "retake_recommended": verdict == "problem",
         "asr_checked": asr_checked,
-        "asr": {**(asr_info or {}), "text": asr_text} if asr_checked else {**(asr_info or {}), "text": None},
+        "scope": "audio+text" if asr_checked else "audio_only",
+        "language": {
+            "requested": requested, "used": used, "source": language_source,
+            "detected": info.get("detected_language"), "detected_probability": info.get("language_probability"),
+        },
+        "asr": {**info, "text": asr_text if asr_checked else None},
         "metrics": metrics,
         "sentences": sentences,
         "problem_sentences": problem_sentences,
+        "pauses": [item.as_dict() for item in located],
         "findings": [{**asdict(f), "label": f.label} for f in findings],
     }
+
+
+def _text_language(requested: str, detected: str | None, text: str) -> tuple[str, str]:
+    if requested != AUTO:
+        return requested, "selected"
+    if detected in LANGUAGES:
+        return detected, "asr"
+    guessed = guess_language(text)
+    return (guessed, "text") if guessed else (DEFAULT_LANGUAGE, "default")
+
+
+def _language_findings(requested: str, used: str, info: dict[str, Any]) -> list[Finding]:
+    """Only a really detected language counts; with an explicit language the ASR never detects one."""
+    detected, probability = info.get("detected_language"), info.get("language_probability")
+    if not detected or detected == used:
+        return []
+    sure = isinstance(probability, (int, float)) and probability >= 0.8
+    return [Finding(
+        "language_mismatch", "major" if sure else "minor", "medium" if sure else "low", "asr",
+        f"Metin {LANGUAGES.get(used, used)} ama ASR '{detected}' algıladı.",
+        evidence={"requested": requested, "used": used, "detected": detected, "probability": probability},
+    )]
+
+
+def _pause_findings(located: list[PauseEvidence], ref: list[Token], timed: bool) -> list[Finding]:
+    out: list[Finding] = []
+    unplaced = []
+    for item in located:
+        evidence = item.as_dict()
+        when = f"{item.seconds * 1000:.0f} ms ({item.start:.2f}. sn)"
+        sentence = next((t.sentence for t in ref if item.word and t.text == item.word), None)
+        if item.boundary == "mid_word":
+            second = item.digital or item.planned is not None
+            clear = item.certain and second
+            if not item.certain and not second:
+                severity, confidence = "minor", "low"
+            else:
+                severity, confidence = "major", "high" if clear else "medium"
+            evidence["advice"] = "regenerate"
+            out.append(Finding(
+                "mid_word_pause", severity, confidence, "asr+audio",
+                f"'{item.word}' kelimesinin içinde {when} boşluk. Kesip birleştirmeyin; satırı yeniden üretin.", sentence, evidence,
+            ))
+        elif item.boundary == "word" and item.certain and item.planned in SAFE_BOUNDARIES:
+            evidence["advice"] = "regenerate"
+            out.append(Finding(
+                "misplaced_pause", "major", "medium", "asr+audio",
+                f"Cümle sınırı için eklenen {when} sessizlik '{item.before}' ile '{item.after}' arasına düşmüş.", None, evidence,
+            ))
+        elif item.boundary == "word" and item.certain and item.planned is None and item.seconds >= WORD_GAP_SECONDS:
+            evidence["advice"] = "listen"
+            out.append(Finding(
+                "unexpected_pause", "minor", "medium" if item.seconds >= WORD_GAP_CLEAR_SECONDS else "low", "audio",
+                f"'{item.before}' ile '{item.after}' arasında noktalama yokken {when} boşluk.", None, evidence,
+            ))
+        elif item.boundary == "unknown" and item.planned is None and item.seconds >= UNPLACED_PAUSE_SECONDS:
+            unplaced.append(item)
+    if unplaced:
+        spans = [[round(i.start, 2), round(i.end, 2)] for i in unplaced]
+        # Metindeki cümle/virgül sayısından fazla boşluk varsa en az biri yanlış yerdedir.
+        allowed = sum(1 for token in ref[:-1] if token.boundary in SAFE_BOUNDARIES)
+        extra = len(unplaced) > allowed and all(token.boundary for token in ref) and not timed
+        out.append(Finding(
+            "unexpected_pause" if extra else "pause_unverified", "minor", "medium" if extra else "low", "audio",
+            f"{len(unplaced)} boşluğun hangi kelimeler arasında olduğu doğrulanamadı"
+            + (f"; metinde yalnız {allowed} doğal durak var" if extra else "") + ". Kesmeyin; dinleyin veya yeniden üretin.",
+            None, {"spans": spans, "natural_stops": allowed, "advice": "listen_or_regenerate"},
+        ))
+    return out
 
 
 def _counts(finding: Finding) -> bool:
@@ -316,7 +469,15 @@ def _verdict(findings: list[Finding]) -> str:
     return "ok"
 
 
-def _audio_findings(facts: AudioFacts, spoken_text: str, intended: list[float], metrics: dict[str, Any]) -> list[Finding]:
+def final_verdict(findings: list[Finding], asr_checked: bool) -> str:
+    """Verdict for the user: clean audio without a text check is ``audio_only``, never ``ok``."""
+    verdict = _verdict(findings)
+    return "audio_only" if verdict == "ok" and not asr_checked else verdict
+
+
+def _audio_findings(
+    facts: AudioFacts, spoken_text: str, intended: list[float], metrics: dict[str, Any], language: str = DEFAULT_LANGUAGE,
+) -> list[Finding]:
     out: list[Finding] = []
     if not facts.readable:
         out.append(Finding("silent_output", "minor", "low", "audio", "Ses dosyası 16-bit PCM değil; ses denetimleri atlandı."))
@@ -325,7 +486,7 @@ def _audio_findings(facts: AudioFacts, spoken_text: str, intended: list[float], 
         out.append(Finding("silent_output", "major", "high", "audio", f"Çıktıda konuşma yok denecek kadar az ({facts.voiced_seconds} sn sesli).",
                            evidence={"voiced_seconds": facts.voiced_seconds, "peak_dbfs": facts.peak_dbfs}))
         return out
-    check = duration_check(spoken_text, facts.duration)
+    check = duration_check(spoken_text, facts.duration, language)
     metrics.update(seconds_per_char=check["seconds_per_char"])
     if check["too_short"]:
         out.append(Finding("too_short", "major", "medium", "audio",
@@ -336,14 +497,15 @@ def _audio_findings(facts: AudioFacts, spoken_text: str, intended: list[float], 
                            f"Metne göre çok uzun ({check['seconds_per_char']} sn/karakter); tekrar, metin dışı ses veya uzun sessizlik olabilir.",
                            evidence={"seconds_per_char": check["seconds_per_char"]}))
     speech = facts.duration - facts.leading_silence - facts.trailing_silence - sum(intended)
-    count = syllables(normalize_for_cer(spoken_text))
+    count = syllable_count(normalize_for_cer(spoken_text, language), language)
     rate = round(count / speech, 2) if speech > 0.2 else None
     metrics.update(syllables=count, rate=rate, leading_silence=facts.leading_silence, trailing_silence=facts.trailing_silence)
     if rate is not None and count >= 6:
-        if rate > RATE_FAST:
-            out.append(Finding("rate_fast", "minor", "medium", "audio", f"Konuşma hızı {rate} hece/sn (> {RATE_FAST}); aceleci okunuyor olabilir.", evidence={"rate": rate}))
-        elif rate < RATE_SLOW:
-            out.append(Finding("rate_slow", "minor", "medium", "audio", f"Konuşma hızı {rate} hece/sn (< {RATE_SLOW}); uzatma veya boşluk olabilir.", evidence={"rate": rate}))
+        slow, fast, confidence = RATE_LIMITS[language]
+        if rate > fast:
+            out.append(Finding("rate_fast", "minor", confidence, "audio", f"Konuşma hızı {rate} hece/sn (> {fast}); aceleci okunuyor olabilir.", evidence={"rate": rate}))
+        elif rate < slow:
+            out.append(Finding("rate_slow", "minor", confidence, "audio", f"Konuşma hızı {rate} hece/sn (< {slow}); uzatma veya boşluk olabilir.", evidence={"rate": rate}))
     allowed = (max(intended) + LONG_SILENCE_MARGIN) if intended else LONG_SILENCE_SECONDS
     lengths = [round(end - start, 3) for start, end in facts.pauses]
     metrics.update(longest_pause=max(lengths, default=0.0), pause_count=len(lengths))
@@ -357,12 +519,17 @@ def _audio_findings(facts: AudioFacts, spoken_text: str, intended: list[float], 
         out.append(Finding("leading_silence", "minor", "low", "audio", f"Başta {facts.leading_silence} sn sessizlik."))
     if facts.trailing_silence > TRAILING_SILENCE_SECONDS:
         out.append(Finding("trailing_silence", "minor", "low", "audio", f"Sonda {facts.trailing_silence} sn sessizlik."))
-    metrics.update(mean_dbfs=facts.mean_dbfs, peak_dbfs=facts.peak_dbfs, clip_fraction=facts.clip_fraction)
+    metrics.update(mean_dbfs=facts.mean_dbfs, peak_dbfs=facts.peak_dbfs, clip_fraction=facts.clip_fraction,
+                   lufs=facts.lufs, true_peak_dbtp=facts.true_peak_dbtp)
     if facts.mean_dbfs is not None and facts.mean_dbfs < LOW_LEVEL_DBFS:
         out.append(Finding("low_level", "minor", "medium", "audio", f"Konuşma seviyesi düşük (ortalama {facts.mean_dbfs} dBFS).", evidence={"mean_dbfs": facts.mean_dbfs}))
     if facts.clip_fraction is not None and facts.clip_fraction > CLIP_FRACTION:
         out.append(Finding("clipping", "minor", "medium", "audio", f"Örneklerin %{facts.clip_fraction * 100:.2f}'i tam ölçekte (kırpılma).", evidence={"clip_fraction": facts.clip_fraction}))
     metrics["abrupt_end"] = facts.trailing_silence < ABRUPT_END_SECONDS
+    metrics["abrupt_start"] = facts.leading_silence < ABRUPT_START_SECONDS and facts.onset_level > ABRUPT_START_LEVEL
+    if metrics["abrupt_start"]:
+        out.append(Finding("abrupt_start", "minor", "low", "audio", "Ses ilk örnekten yüksek başlıyor; ilk hece kesilmiş olabilir.",
+                           evidence={"onset_level": facts.onset_level}))
     return out
 
 
@@ -374,11 +541,12 @@ def _asr_findings(
     asr_text: str,
     spoken_text: str,
     audio_codes: set[str],
+    language: str = DEFAULT_LANGUAGE,
 ) -> list[Finding]:
     out: list[Finding] = []
     probs = [t.prob for t in hyp if t.prob is not None]
     mean_prob = round(sum(probs) / len(probs), 3) if probs else None
-    metrics.update(score_transcript(spoken_text, asr_text or " ".join(t.text for t in hyp)))
+    metrics.update(score_transcript(spoken_text, asr_text or " ".join(t.text for t in hyp), language))
     metrics.update(asr_mean_prob=mean_prob, reference_words=len(ref), heard_words=len(hyp))
     if not hyp:
         if facts.voiced_seconds >= MIN_VOICED_SECONDS:
@@ -573,11 +741,17 @@ def describe_report(report: dict[str, Any] | None) -> str:
         measured.append(f"en uzun iç sessizlik {metrics['longest_pause']} sn")
     if metrics.get("mean_dbfs") is not None:
         measured.append(f"seviye {metrics['mean_dbfs']} dBFS")
+    if metrics.get("lufs") is not None:
+        measured.append(f"{metrics['lufs']} LUFS")
     if metrics.get("asr_mean_prob") is not None:
         measured.append(f"ASR güveni {metrics['asr_mean_prob']}")
     if measured:
         lines.append("- Ölçüm: " + " · ".join(measured))
     asr = report.get("asr") or {}
+    language = report.get("language") or {}
+    if language:
+        detected = f" · ASR algısı: {language['detected']}" if language.get("detected") else ""
+        lines.append(f"- Dil: {LANGUAGES.get(language.get('used'), language.get('used'))}{detected}")
     if report.get("asr_checked"):
         lines.append(f"- Duyulan ({asr.get('model') or 'ASR'}): _{asr.get('text') or '—'}_")
     else:
