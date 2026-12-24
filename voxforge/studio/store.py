@@ -165,6 +165,27 @@ MIGRATIONS: dict[int, str] = {
         UNIQUE (source_sha256, chain_hash)
     );
     """,
+    # v10 (VF-028): direction plan per segment. source_sha256 ties an entry to the text it was made for;
+    # direction_log holds before/after states for undo and redo.
+    10: """
+    ALTER TABLE segment ADD COLUMN split_from INTEGER;
+    CREATE TABLE direction (
+        segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        entry_json TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('suggested', 'approved', 'rejected')),
+        source_sha256 TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE direction_log (
+        id INTEGER PRIMARY KEY,
+        label TEXT NOT NULL,
+        before_json TEXT NOT NULL,
+        after_json TEXT NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    """,
 }
 SCHEMA_VERSION = max(MIGRATIONS)
 

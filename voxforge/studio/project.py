@@ -367,6 +367,7 @@ class StudioProject:
                         "language": row["language"] or settings.language,
                         "language_override": row["language"],
                         "style": row["style"],
+                        "split_from": row["split_from"],
                         "voice_id": row["voice_id"],
                         "voice_name": voices[row["voice_id"]]["name"] if row["voice_id"] in voices else None,
                         "preset": preset,
@@ -824,6 +825,74 @@ class StudioProject:
                 (utc_now_iso(), segment_id),
             )
         return normalization.spoken
+
+    def split_segment(self, segment_id: int, cuts: Iterable[int]) -> list[int]:
+        """Cut one line into neighbours (speech and tag can then have different voices).
+
+        The pieces together are the exact source text and keep its paragraph; ``join_split``
+        restores the line and its earlier audio. Returns the ids in reading order.
+        """
+        with self.store.transaction() as db:
+            row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+            if row is None:
+                raise ValueError("Segment bulunamadı.")
+            if db.execute("SELECT 1 FROM line WHERE segment_id = ?", (segment_id,)).fetchone():
+                raise ValueError("Oyun repliği bölünmez; kimliği tek satıra aittir.")
+            if row["pronunciation_source"] or any(item.get("rule") == "manual" for item in json.loads(row["transformations_json"])):
+                raise ValueError("Elle düzeltilmiş okunuş bölünürse kaybolur. Önce okunuşu metinden yenileyin.")
+            text = row["source_text"]
+            marks = [0, *sorted(set(cuts)), len(text)]
+            pieces = [text[a:b] for a, b in zip(marks, marks[1:])]
+            if len(pieces) < 2 or marks[1] <= 0 or marks[-2] >= len(text) or not all(any(c.isalnum() for c in piece) for piece in pieces):
+                raise ValueError("Bölme yeri geçersiz; her parçada okunacak metin olmalı.")
+            settings, now = self._read_settings(db), utc_now_iso()
+            entries, language = settings.lexicon_entries(), row["language"] or settings.language
+            db.execute("UPDATE segment SET ord = ord + ? WHERE ord > ?", (len(pieces) - 1, row["ord"]))
+            ids = [segment_id]
+            for index, piece in enumerate(pieces):
+                result = normalize_text(" ".join(piece.split()), entries, language)
+                if index == 0:
+                    db.execute(
+                        "UPDATE segment SET source_text = ?, spoken_text = ?, transformations_json = ?, updated_at = ? WHERE id = ?",
+                        (piece, result.spoken, _transformations_json(result), now, segment_id),
+                    )
+                    continue
+                ids.append(db.execute(
+                    "INSERT INTO segment (ord, paragraph, source_text, spoken_text, transformations_json, voice_id, language, style, updated_at,"
+                    " chapter_id, split_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (row["ord"] + index, row["paragraph"], piece, result.spoken, _transformations_json(result), row["voice_id"], row["language"],
+                     row["style"], now, row["chapter_id"], row["split_from"] or segment_id),
+                ).lastrowid)
+            db.execute("UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'", (now, segment_id))
+        return ids
+
+    def join_split(self, segment_id: int) -> int:
+        """Undo every split of a line. Audio made for the pieces stays registered on the joined line."""
+        with self.store.transaction() as db:
+            row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+            parent = (row["split_from"] or segment_id) if row else None
+            pieces = db.execute("SELECT * FROM segment WHERE id = ? OR split_from = ? ORDER BY ord", (parent, parent)).fetchall()
+            if len(pieces) < 2:
+                raise ValueError("Bu satır bölünmemiş.")
+            others = [piece["id"] for piece in pieces if piece["id"] != parent]
+            marks = ", ".join("?" * len(others))
+            if db.execute(f"SELECT 1 FROM job WHERE segment_id IN ({marks}, ?) AND status = 'running'", (*others, parent)).fetchone():
+                raise ValueError("Parçalardan biri şu an üretiliyor. Bitince birleştirin.")
+            for other in others:
+                db.execute("UPDATE OR IGNORE artifact SET segment_id = ? WHERE segment_id = ?", (parent, other))
+            if db.execute(f"SELECT 1 FROM artifact WHERE segment_id IN ({marks})", others).fetchone():
+                raise ValueError("Parçalar aynı sese sahip; birleştirme kayıt siler, bu yüzden yapılmadı.")
+            settings, now = self._read_settings(db), utc_now_iso()
+            text = "".join(piece["source_text"] for piece in pieces)
+            result = normalize_text(" ".join(text.split()), settings.lexicon_entries(), pieces[0]["language"] or settings.language)
+            db.execute(f"DELETE FROM segment WHERE id IN ({marks})", others)
+            db.execute("UPDATE segment SET ord = ord - ? WHERE ord > ?", (len(others), pieces[-1]["ord"]))
+            db.execute(
+                "UPDATE segment SET ord = ?, source_text = ?, spoken_text = ?, transformations_json = ?, pronunciation_source = NULL, updated_at = ? WHERE id = ?",
+                (pieces[0]["ord"], text, result.spoken, _transformations_json(result), now, parent),
+            )
+            db.execute("UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'", (now, parent))
+        return parent
 
     def orphan_audio_files(self) -> list[Path]:
         """Audio files not referenced by any artifact. Reported only; never deleted automatically."""
