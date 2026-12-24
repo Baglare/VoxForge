@@ -45,10 +45,11 @@ from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = REPO_ROOT / "scripts" / "benchmark"
-for _path in (str(REPO_ROOT), str(BENCH_DIR)):
+for _path in (str(REPO_ROOT), str(BENCH_DIR), str(Path(__file__).parent)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from local_engines import LOCAL_LOADERS, TORCH_FREE  # noqa: E402
 from run_engine import Torch, package_versions, save_pcm16, supported_kwargs  # noqa: E402
 from sources import chatterbox_pin_problem, load_pins, source_revision, voxcpm_model_source  # noqa: E402
 
@@ -224,7 +225,7 @@ def memoized_prompt_builder(
     return wrapped
 
 
-def load_voxcpm(device: str) -> tuple[Synth, dict[str, Any]]:
+def load_voxcpm(device: str, spec: dict[str, Any] | None = None) -> tuple[Synth, dict[str, Any]]:
     from voxcpm import VoxCPM
     from voxcpm.model.voxcpm2 import VoxCPM2Model
 
@@ -234,7 +235,11 @@ def load_voxcpm(device: str) -> tuple[Synth, dict[str, Any]]:
     )
     if "device" in dropped:
         raise RuntimeError("Kurulu voxcpm cihaz seçimini desteklemiyor; sessiz CPU'ya geçiş riski nedeniyle durduruldu.")
-    model_path, model_info = voxcpm_model_source()  # VF-018: sabit revizyon, yalnız yerel önbellek
+    if spec is None:
+        model_path, model_info = voxcpm_model_source()  # VF-018: sabit revizyon, yalnız yerel önbellek
+    else:  # VF-026: registry'de doğrulanmış başka revizyon
+        model_path = spec["model_dir"]
+        model_info = {"model": spec["model_id"], "revision": spec["revision"], "pinned": False, "path": model_path}
     model = VoxCPM.from_pretrained(model_path, **load_kwargs)
     tts = model.tts_model
     actual = str(getattr(tts, "device", device))
@@ -308,7 +313,7 @@ def load_voxcpm(device: str) -> tuple[Synth, dict[str, Any]]:
         }
 
     return synth, {
-        "model": f"openbmb/VoxCPM2@{model_info['revision'][:8]}",
+        "model": spec["identity"] if spec else f"openbmb/VoxCPM2@{model_info['revision'][:8]}",
         "source": model_info,
         "mode": "controllable; ultimate isteğe bağlı",
         "sample_rate": sample_rate,
@@ -457,11 +462,20 @@ def serve(engine: str, channel: Channel, device: str = "cuda") -> int:
     torch_helper = Torch()
     if engine == "mock":
         device = "cpu"  # Mock GPU kullanmaz
+    raw_spec = os.environ.get("VOXFORGE_MODEL_SPEC")
+    spec = json.loads(raw_spec) if raw_spec and engine not in ENGINES else None
+    loader_name = spec["loader"] if spec else engine
     try:
-        check_device(engine, device, torch_helper)
+        if engine not in ENGINES and spec is None:
+            raise ValueError(f"Bilinmeyen motor: {engine}")
+        if loader_name not in TORCH_FREE:
+            check_device(engine, device, torch_helper)
         torch_helper.reset_peak()
         started = time.perf_counter()
-        synth, info = LOADERS[engine](device)
+        if spec is None:
+            synth, info = LOADERS[engine](device)
+        else:
+            synth, info = (load_voxcpm if loader_name == "voxcpm2" else LOCAL_LOADERS[loader_name])(device, spec)
         torch_helper.sync()
         load_seconds = round(time.perf_counter() - started, 2)
     except Exception as exc:  # noqa: BLE001 - reported to the UI
@@ -504,7 +518,7 @@ def serve(engine: str, channel: Channel, device: str = "cuda") -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--engine", required=True, choices=ENGINES)
+    parser.add_argument("--engine", required=True)
     parser.add_argument("--device", default="cuda", choices=DEVICES)
     args = parser.parse_args(argv)
     channel = Channel()

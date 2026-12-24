@@ -30,6 +30,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from voxforge.engines import is_voxcpm
 from voxforge.playground.prosody import ControlError, PresetStore, VoxControls, plan_chunks
 from voxforge.playground.workers import REPO_ROOT, EngineManager
 from voxforge.runs import utc_now_iso, write_json_atomic
@@ -92,6 +93,26 @@ VARIANTS: dict[str, Variant] = {
         Variant("mock", "Mock (modelsiz test)", "mock", needs_reference=False),
     )
 }
+
+
+def get_variant(key: str, registry: Any = None) -> Variant:
+    """A built-in variant, or one declared in the local model registry (VF-026)."""
+    if key in VARIANTS:
+        return VARIANTS[key]
+    from voxforge.models import ModelError, default_registry
+
+    registry = registry or default_registry()
+    try:
+        registry.engine_spec(key)  # araştırma/bozuk kayıtlar burada elenir
+        manifest = registry.get(key)
+    except ModelError as exc:
+        raise PlaygroundError(str(exc)) from exc
+    return Variant(
+        key, manifest["label"], key, settings_label="model varsayılanı", max_chars=int(manifest.get("max_chars") or 220),
+        needs_reference=bool(manifest["capabilities"].get("clone_required")),
+    )
+
+
 CONTROLLABLE_VARIANTS = ("voxcpm2", "voxcpm2-ultimate")  # VoxControls uygulanır; voxcpm2-fast sabit karşılaştırma
 ENGINE_LABELS = {"xtts": "XTTS-v2", "chatterbox-v3": "Chatterbox V3", "voxcpm2": "VoxCPM2", "mock": "Mock"}
 
@@ -295,9 +316,7 @@ class PlaygroundService:
         reject non-default controls instead of ignoring them). ``out_dir`` lets scene
         narration keep its audio next to the scene project; records stay in ``audio_dir``.
         """
-        if variant_key not in VARIANTS:
-            raise PlaygroundError(f"Bilinmeyen varyant: {variant_key}")
-        variant = VARIANTS[variant_key]
+        variant = get_variant(variant_key, getattr(self.manager, "registry", None))
         text = (text or "").strip()
         if not text:
             raise PlaygroundError("Metin boş.")
@@ -331,7 +350,7 @@ class PlaygroundService:
             controls = (controls or VoxControls()).validated()
         except ControlError as exc:
             raise PlaygroundError(str(exc)) from exc
-        if variant.key not in CONTROLLABLE_VARIANTS and not controls.is_default():
+        if not (variant.key in CONTROLLABLE_VARIANTS or variant.key not in VARIANTS and is_voxcpm(variant.key)) and not controls.is_default():
             raise PlaygroundError(f"Gelişmiş VoxCPM2 kontrolleri {variant.label} için geçerli değil.")
         if variant.ultimate and controls.style:
             raise PlaygroundError(
@@ -353,7 +372,7 @@ class PlaygroundService:
                 raise PlaygroundError(f"Bilinmeyen XTTS ayarı: {', '.join(unknown)}")
         settings = {**variant.settings, **controls.engine_settings(), **extra_settings}
         notes = controls.warnings(variant.ultimate)
-        if variant.engine == "voxcpm2" and not controls.style and any(chunk.lstrip().startswith("(") for chunk in chunks):
+        if is_voxcpm(variant.engine) and not controls.style and any(chunk.lstrip().startswith("(") for chunk in chunks):
             notes.append("Parantezle başlayan cümle VoxCPM2'de stil yönergesi gibi okunabilir; parantezi cümle içine alın.")
 
         suffix = "" if device == "cuda" or variant.engine == "mock" else f"_{device}"

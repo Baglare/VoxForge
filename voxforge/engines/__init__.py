@@ -25,6 +25,7 @@ ENGINE_SPECS: dict[str, dict[str, Any]] = {
 }
 
 __all__ = [
+    "is_voxcpm",
     "EngineCapabilities",
     "EngineError",
     "SynthesisRequest",
@@ -35,6 +36,11 @@ __all__ = [
     "engine_spec",
     "wrap_backend",
 ]
+
+
+def is_voxcpm(engine_id: str) -> bool:
+    """VoxCPM2 and its registry variants share controls, style and pacing."""
+    return engine_id == "voxcpm2" or engine_id.startswith("voxcpm2-")
 
 
 def wrap_backend(engine_name: str, backend: Any, device: str) -> ToFileEngineAdapter:

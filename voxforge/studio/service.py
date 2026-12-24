@@ -31,11 +31,12 @@ from typing import Any, Callable
 from zipfile import BadZipFile
 
 from scripts.audio_concat_utils import concatenate_wavs
-from voxforge.engines import TTSEngine, engine_spec
+from voxforge.engines import TTSEngine, engine_spec, is_voxcpm
+from voxforge.models import ModelError
 from voxforge.playground.adapter import WorkerEngineAdapter, worker_engine_spec
 from voxforge.playground.audio_join import read_part, render_gain
 from voxforge.playground.prosody import ControlError, VoxControls
-from voxforge.playground.service import DEFAULT_SEED, VARIANTS
+from voxforge.playground.service import DEFAULT_SEED, VARIANTS, get_variant
 from voxforge.playground.workers import EngineManager, WorkerError
 from voxforge.quality.director import QualityDirector
 from voxforge.runs import utc_now_iso
@@ -130,7 +131,10 @@ class StudioService:
 
     def _engine_spec(self, engine_id: str | None = None) -> dict[str, Any]:
         if self.manager is not None:
-            return worker_engine_spec(engine_id or "voxcpm2", self.manager.env)
+            try:
+                return worker_engine_spec(engine_id or "voxcpm2", self.manager.env, getattr(self.manager, "registry", None))
+            except ModelError as exc:
+                raise StudioError(str(exc)) from exc
         spec = engine_spec()
         if engine_id is not None and engine_id != spec["engine_id"]:
             raise StudioError(f"Bu oturum {spec['engine_id']} kullanıyor. {engine_id} için Playground'da Studio'yu açın.")
@@ -218,7 +222,7 @@ class StudioService:
                 reference_path=str(reference_path) if reference_path else None,
                 preset=dict(preset or {}) if spec["supports_presets"] else {},
                 language=language,
-                max_chars=VARIANTS[spec["engine_id"]].max_chars,
+                max_chars=get_variant(spec["engine_id"], getattr(self.manager, "registry", None)).max_chars,
             )
             if book:
                 (folder / f"source{book.extension}").write_bytes(book.original)
@@ -434,7 +438,9 @@ class StudioService:
         name = (name or "").strip()
         if not name:
             raise StudioError("Karakter adı gerekli.")
-        spec = worker_engine_spec(project.settings.engine_id)
+        spec = self._engine_spec(project.settings.engine_id)
+        if not spec["needs_reference"] and spec["engine_id"] != "mock":
+            raise StudioError(f"{spec['engine_id']} tek sesli bir motor; karakterlere ayrı ses verilemez.")
         if spec["needs_reference"] and (reference is None or not Path(reference).is_file()):
             raise StudioError(f"{spec['engine_id']} motorunda her karakter için referans ses gerekir.")
         existing = project.voices()
@@ -649,7 +655,7 @@ class StudioService:
         if current["pause_s"] is not None:
             return current["pause_s"]
         preset = current["preset"]
-        if engine_id != "voxcpm2" or preset.get("pacing") != "narration":
+        if not is_voxcpm(engine_id) or preset.get("pacing") != "narration":
             return 0.0
         try:
             controls = VoxControls.from_dict(preset)

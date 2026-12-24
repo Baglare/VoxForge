@@ -103,7 +103,8 @@ damgalarıyla ve gerçek İngilizce sesle doğrulama sabah kabulüne kaldı.
 ## VoxCPM2 model revizyonu sabitlendi (doğrulama sırasında bulundu)
 
 Hub'daki `openbmb/VoxCPM2` `main` dalı 2026-11-14'te yeni revizyona (`7936080b`) geçti: config, AudioVAE ve
-tokenizer aynı, `model.safetensors` farklı. Playground ve benchmark `from_pretrained("openbmb/VoxCPM2")` ile
+tokenizer aynı; `model.safetensors` o gün farklı sanıldı. **Düzeltme (2026-12-25):** iki revizyonun SHA-256
+özetleri aynı, yalnız README farklı. Playground ve benchmark `from_pretrained("openbmb/VoxCPM2")` ile
 sabitlenmemiş yüklüyordu; yerel `refs/main` yeni revizyonu gösterdiği için her açılışta ~4,6 GB indirmeye
 başlıyor (önceki denemelerden ~7,4 GB yarım `.incomplete` dosya kalmış) ve tamamlansaydı sesi sessizce
 değiştirecekti. Artık `scripts/benchmark/engine_pins.json` içindeki `32279eff` revizyonu (VF-015–017 ölçümleri)

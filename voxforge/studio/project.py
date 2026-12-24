@@ -56,9 +56,9 @@ def file_sha256(path: Path) -> str:
 
 
 def engine_supports_presets(engine_id: str) -> bool:
-    from voxforge.engines import ENGINE_SPECS
+    from voxforge.engines import ENGINE_SPECS, is_voxcpm
 
-    return engine_id == "voxcpm2" or bool(ENGINE_SPECS.get(engine_id, {}).get("supports_presets", False))
+    return is_voxcpm(engine_id) or bool(ENGINE_SPECS.get(engine_id, {}).get("supports_presets", False))
 
 
 def _recover_stale_jobs(db, job_id: int | None = None) -> int:
