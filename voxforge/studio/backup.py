@@ -69,6 +69,8 @@ def _rewrite_paths(
         if db.execute("PRAGMA quick_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("Yedek veritabanı bütünlük denetiminden geçmedi.")
         db.execute("PRAGMA journal_mode = DELETE")
+        if version >= 9:
+            db.execute("DELETE FROM derivative")  # efektli dosyalar yedeklenmez; temiz sesten yeniden üretilir
         project = db.execute("SELECT settings_json, source_format FROM project WHERE id = 1").fetchone()
         if not project:
             raise ValueError("Yedekte Studio projesi bulunamadı.")

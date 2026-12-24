@@ -83,7 +83,7 @@ def process_job(
         return "done" if owned else "lost"
 
     settings = project.settings
-    reference, preset = project.synthesis_voice(job.get("voice_id"), settings=settings)
+    reference, preset = project.synthesis_voice(job.get("voice_id"), settings=settings, style=job.get("style"))
     audio_dir = project.store.audio_dir
     # Her deneme kendi gecici klasorune ve kendi son dosyasina yazar: kurtarilan is ayni job id ile
     # yeniden alindigindan, kiralamasi dusmus eski worker ile yeni worker hicbir yolu paylasmaz.

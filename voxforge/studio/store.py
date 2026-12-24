@@ -127,6 +127,44 @@ MIGRATIONS: dict[int, str] = {
     8: """
     ALTER TABLE segment ADD COLUMN language TEXT;
     """,
+    # v9 (VF-027): game lines live on ordinary segments, so queue, takes and backup stay shared.
+    # segment.style is a line's own spoken-style instruction (NULL = the voice's preset).
+    9: """
+    ALTER TABLE project ADD COLUMN kind TEXT NOT NULL DEFAULT 'book';
+    ALTER TABLE segment ADD COLUMN style TEXT;
+    CREATE TABLE line_character (
+        id TEXT PRIMARY KEY,
+        voice_key TEXT REFERENCES voice(key)
+    );
+    CREATE TABLE line (
+        segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        line_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        variant TEXT NOT NULL DEFAULT '',
+        character_id TEXT NOT NULL REFERENCES line_character(id),
+        emotion TEXT NOT NULL DEFAULT '',
+        delivery_hint TEXT NOT NULL DEFAULT '',
+        target_duration_ms INTEGER,
+        device_preset TEXT NOT NULL DEFAULT 'clean',
+        approved_sha256 TEXT,
+        approved_at TEXT
+    );
+    CREATE UNIQUE INDEX line_identity ON line(line_id COLLATE NOCASE, language, variant COLLATE NOCASE);
+    CREATE TABLE effect_preset (
+        key TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        chain_json TEXT NOT NULL
+    );
+    CREATE TABLE derivative (
+        id INTEGER PRIMARY KEY,
+        source_sha256 TEXT NOT NULL,
+        chain_hash TEXT NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        report_json TEXT NOT NULL,
+        UNIQUE (source_sha256, chain_hash)
+    );
+    """,
 }
 SCHEMA_VERSION = max(MIGRATIONS)
 

@@ -61,6 +61,13 @@ def engine_supports_presets(engine_id: str) -> bool:
     return is_voxcpm(engine_id) or bool(ENGINE_SPECS.get(engine_id, {}).get("supports_presets", False))
 
 
+def engine_supports_style(engine_id: str) -> bool:
+    """Only VoxCPM2 takes a written instruction; other engines keep it as a note."""
+    from voxforge.engines import is_voxcpm
+
+    return is_voxcpm(engine_id)
+
+
 def _recover_stale_jobs(db, job_id: int | None = None) -> int:
     """Requeue running jobs without a live lease (no heartbeat, or older than LEASE_SECONDS)."""
     return db.execute(
@@ -93,6 +100,7 @@ class StudioProject:
         *,
         chapters: tuple[Chapter, ...] | None = None,
         source_format: str | None = None,
+        kind: str = "book",
     ) -> "StudioProject":
         store = ProjectStore(folder)
         entries = list(lexicon)
@@ -103,8 +111,8 @@ class StudioProject:
             if db.execute("SELECT 1 FROM project").fetchone():
                 raise FileExistsError(f"Proje zaten var: {folder}")
             db.execute(
-                "INSERT INTO project (id, name, created_at, settings_json, source_format) VALUES (1, ?, ?, ?, ?)",
-                (name, now, json.dumps(asdict(settings), ensure_ascii=False), source_format),
+                "INSERT INTO project (id, name, created_at, settings_json, source_format, kind) VALUES (1, ?, ?, ?, ?, ?)",
+                (name, now, json.dumps(asdict(settings), ensure_ascii=False), source_format, kind),
             )
             order = 0
             for chapter_id, chapter in enumerate(chapters or (Chapter(name, text),), start=1):
@@ -161,6 +169,11 @@ class StudioProject:
     def source_format(self) -> str | None:
         with self.store.connect() as db:
             return db.execute("SELECT source_format FROM project WHERE id = 1").fetchone()[0]
+
+    @property
+    def kind(self) -> str:
+        with self.store.connect() as db:
+            return db.execute("SELECT kind FROM project WHERE id = 1").fetchone()[0]
 
     def chapters(self) -> list[tuple[int, str]]:
         with self.store.connect() as db:
@@ -241,14 +254,21 @@ class StudioProject:
         return changed
 
     def synthesis_voice(self, voice_key: str | None, voices: dict[str, dict[str, Any]] | None = None,
-                        settings: ProjectSettings | None = None) -> tuple[str | None, dict[str, Any]]:
-        """``(reference_path, preset)`` for a segment's voice; narrator uses the project defaults."""
+                        settings: ProjectSettings | None = None, style: str | None = None) -> tuple[str | None, dict[str, Any]]:
+        """``(reference_path, preset)`` for a segment's voice; narrator uses the project defaults.
+
+        ``style`` is the line's own instruction and replaces the preset's one when the engine takes it.
+        """
         settings = settings or self.settings
         voice = (voices if voices is not None else self.voices()).get(voice_key) if voice_key else None
         if voice is None:
-            return settings.reference_path, settings.preset
-        preset = voice["preset"] if engine_supports_presets(settings.engine_id) else {}
-        return voice["reference_path"], preset
+            reference, preset = settings.reference_path, settings.preset
+        else:
+            reference = voice["reference_path"]
+            preset = voice["preset"] if engine_supports_presets(settings.engine_id) else {}
+        if style is not None and engine_supports_style(settings.engine_id):
+            preset = {**preset, "style": style}
+        return reference, preset
 
     def cache_key(
         self,
@@ -257,10 +277,11 @@ class StudioProject:
         voice_key: str | None = None,
         voices: dict[str, dict[str, Any]] | None = None,
         language: str | None = None,
+        style: str | None = None,
     ) -> str:
         settings = settings or self.settings
         language = language or settings.language
-        reference, preset = self.synthesis_voice(voice_key, voices, settings)
+        reference, preset = self.synthesis_voice(voice_key, voices, settings, style)
         payload = {
             "spoken_text": spoken_text,
             "engine_id": settings.engine_id,
@@ -301,11 +322,12 @@ class StudioProject:
             rows = db.execute(query + " ORDER BY segment.ord", params)
             result = []
             for row in rows:
-                key = self.cache_key(row["spoken_text"], settings, row["voice_id"], voices, row["language"])
-                _, preset = self.synthesis_voice(row["voice_id"], voices, settings)
+                key = self.cache_key(row["spoken_text"], settings, row["voice_id"], voices, row["language"], row["style"])
+                _, preset = self.synthesis_voice(row["voice_id"], voices, settings, row["style"])
                 artifact = db.execute(
                     """SELECT a.id, COALESCE(t.path, a.path) AS path,
                               COALESCE(t.duration_s, a.duration_s) AS duration_s,
+                              COALESCE(t.sha256, a.sha256) AS sha256,
                               COALESCE(t.id, 0) AS selected_take
                        FROM artifact a
                        LEFT JOIN take t ON t.id = (
@@ -344,6 +366,7 @@ class StudioProject:
                         "transformations": json.loads(row["transformations_json"]),
                         "language": row["language"] or settings.language,
                         "language_override": row["language"],
+                        "style": row["style"],
                         "voice_id": row["voice_id"],
                         "voice_name": voices[row["voice_id"]]["name"] if row["voice_id"] in voices else None,
                         "preset": preset,
@@ -352,6 +375,7 @@ class StudioProject:
                         "error": error,
                         "audio_path": artifact["path"] if state == "done" else None,
                         "duration_s": artifact["duration_s"] if state == "done" else None,
+                        "audio_sha256": artifact["sha256"] if state == "done" else None,
                         "artifact_id": artifact["id"] if artifact else None,
                         "selected_take": artifact["selected_take"] if artifact else None,
                     }
@@ -519,6 +543,22 @@ class StudioProject:
                 changed += 1
         return changed
 
+    def set_style(self, segment_ids: Iterable[int], style: str | None) -> int:
+        """Line instruction (``None`` = the voice's preset); only the changed lines need new audio."""
+        now, changed = utc_now_iso(), 0
+        with self.store.transaction() as db:
+            for segment_id in segment_ids:
+                updated = db.execute(
+                    "UPDATE segment SET style = ?, updated_at = ? WHERE id = ? AND style IS NOT ?", (style, now, segment_id, style),
+                ).rowcount
+                changed += updated
+                if updated:
+                    db.execute(
+                        "UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'",
+                        (now, segment_id),
+                    )
+        return changed
+
     def set_spoken_text(self, segment_id: int, spoken_text: str) -> None:
         """Manual pronunciation override; the original text stays as written."""
         spoken = " ".join(spoken_text.split())
@@ -671,7 +711,7 @@ class StudioProject:
             _recover_stale_jobs(db, job_id)
             row = db.execute(
                 "SELECT job.id, job.segment_id, job.cache_key, job.attempts, job.seed, segment.spoken_text, segment.voice_id,"
-                " segment.language"
+                " segment.language, segment.style"
                 " FROM job JOIN segment ON segment.id = job.segment_id"
                 " WHERE job.status = 'queued' AND (? OR job.seed IS NULL) AND (? IS NULL OR segment.chapter_id = ?)"
                 " AND (? IS NULL OR job.id = ?)"
@@ -762,8 +802,8 @@ class StudioProject:
 
     def current_key_for(self, segment_id: int) -> str | None:
         with self.store.connect() as db:
-            row = db.execute("SELECT spoken_text, voice_id, language FROM segment WHERE id = ?", (segment_id,)).fetchone()
-        return self.cache_key(row["spoken_text"], voice_key=row["voice_id"], language=row["language"]) if row else None
+            row = db.execute("SELECT spoken_text, voice_id, language, style FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        return self.cache_key(row["spoken_text"], voice_key=row["voice_id"], language=row["language"], style=row["style"]) if row else None
 
     def set_spoken_from_text(self, segment_id: int, text: str) -> str:
         """Normalise ``text`` into the segment's spoken text, keeping the original source (e.g. drop a speaker label)."""

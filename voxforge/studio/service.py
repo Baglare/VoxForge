@@ -424,6 +424,36 @@ class StudioService:
             raise StudioError("Tasarım, aynı VoxCPM2 model revizyonunu kullanan bir projeye atanabilir.")
         return self.add_voice(slug, name.strip() or version["name"], version["wav"], preset, design_version=version_id)
 
+    def create_line_project(
+        self, name: str, kind: str, *, engine_id: str | None = None, language: str = "tr",
+        preset: dict[str, Any] | None = None, lexicon_text: str = "",
+    ) -> str:
+        """Empty project whose segments come from an import (game lines, dubbing slots)."""
+        name = (name or "").strip()
+        if not name:
+            raise StudioError("Proje adı gerekli.")
+        spec = self._engine_spec(engine_id)
+        self._validate_language(spec, language)
+        entries = parse_lexicon(lexicon_text)
+        base = slugify(name)
+        slug, counter = base, 2
+        while (self.root / slug).exists():
+            slug, counter = f"{base}-{counter}", counter + 1
+        folder = self.project_dir(slug)
+        folder.mkdir(parents=True)
+        try:
+            project = StudioProject.create(folder, name, "", ProjectSettings(
+                engine_id=spec["engine_id"], model_id=spec["model_id"], language=language,
+                preset=dict(preset or {}) if spec["supports_presets"] else {},
+                max_chars=get_variant(spec["engine_id"], getattr(self.manager, "registry", None)).max_chars,
+            ), entries, kind=kind)
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)  # yalnız bu çağrının az önce açtığı klasör
+            raise
+        with self._lock:
+            self._projects[slug] = project
+        return slug
+
     def add_voice(
         self,
         slug: str,
@@ -565,6 +595,34 @@ class StudioService:
             if self.manager is not None:
                 project.resume_takes(chapter_id=chapter_id)
             return self._start_worker(slug, project, chapter_id=chapter_id)
+
+    def start_segments(self, slug: str, segment_ids: list[int]) -> int:
+        """Queue the selected lines (failed ones are retried); jobs already waiting run as well."""
+        project = self.open(slug)
+        with self._lock:
+            self._validate_engine(project)
+            queued = project.enqueue_missing(segment_ids)
+            if self.is_running(slug):
+                return queued  # açık worker yeni işleri de alır; o arada kapandıysa "devam et" sürdürür
+            return self._start_worker(slug, project)
+
+    def pause(self, slug: str) -> int:
+        """Finish the current line and keep the rest queued; returns the waiting count."""
+        project = self.open(slug)
+        worker = self._workers.get(slug)
+        if worker:
+            worker.stop_event.set()
+        return project.queued_job_count(include_takes=self.manager is not None)
+
+    def resume(self, slug: str) -> int:
+        """Continue the queue left by ``pause`` or by a crash."""
+        project = self.open(slug)
+        self.wait(slug, 0)
+        with self._lock:
+            if self.is_running(slug):
+                raise StudioError("Son satır bitiyor. Birkaç saniye sonra yeniden deneyin.")
+            self._validate_engine(project)
+            return self._start_worker(slug, project)
 
     def start_segment(self, slug: str, segment_id: int) -> int:
         """Queue a missing or changed selected sentence without draining other jobs."""
