@@ -205,7 +205,7 @@ def build_studio(
                     new_name = gr.Textbox(label="Proje adı")
                     new_text = gr.Textbox(label="Kitap metni", lines=4, placeholder="Seslendirilecek metni yapıştırın.")
                     new_document = gr.File(
-                        label="veya kitap dosyası (TXT, DOCX, EPUB)", type="filepath", file_types=[".txt", ".docx", ".epub"],
+                        label="veya kitap dosyası (TXT, DOCX, EPUB, PDF metin katmanı)", type="filepath", file_types=[".txt", ".docx", ".epub", ".pdf"],
                     )
                     gr.Markdown(
                         "TXT’de `Bölüm 1: Başlık` veya `# Başlık` kullanın. Paragrafları boş satırla ayırın.",
@@ -453,7 +453,8 @@ def build_studio(
                 return f"⚠️ Proje oluşturulamadı: {exc}", gr.update()
             count = len(service.segments(slug))
             return (
-                f"**{name}** hazır ({count} segment). Karakterlere ses vermek için **2. Sesler** adımını aç.",
+                f"**{name}** hazır ({count} segment). Karakterlere ses vermek için **2. Sesler** adımını aç."
+                + ("\n\n⚠️ PDF düzeni metne çevrildi; sütun ve dipnot sırası karışabilir. Üretimden önce metni okuyun." if str(document or "").lower().endswith(".pdf") else ""),
                 gr.update(choices=project_choices(), value=slug),
             )
 

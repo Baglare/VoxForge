@@ -186,6 +186,36 @@ MIGRATIONS: dict[int, str] = {
         created_at TEXT NOT NULL
     );
     """,
+    # v11 (VF-029): non-destructive edit list, the user's own audio layers and dubbing slots.
+    11: """
+    CREATE TABLE edl (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+    CREATE TABLE edl_log (
+        id INTEGER PRIMARY KEY,
+        label TEXT NOT NULL,
+        before_json TEXT NOT NULL,
+        after_json TEXT NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE media (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        seconds REAL NOT NULL,
+        permission TEXT NOT NULL,
+        origin_path TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE slot (
+        segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        original_text TEXT NOT NULL,
+        original_language TEXT NOT NULL,
+        translated INTEGER NOT NULL DEFAULT 0
+    );
+    """,
 }
 SCHEMA_VERSION = max(MIGRATIONS)
 

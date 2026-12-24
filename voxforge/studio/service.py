@@ -45,6 +45,7 @@ from voxforge.studio.book import read_book
 from voxforge.studio.design import DesignLibrary
 from voxforge.studio.project import ProjectSettings, StudioProject, file_sha256
 from voxforge.studio.queue import StudioWorker
+from voxforge.studio.timeline import edits
 from voxforge.studio.store import DB_FILENAME
 from voxforge.text import LANGUAGES, LanguageError, LexiconEntry, validate_language
 from voxforge.text.dialogue import dialogue_hint, speaker_label
@@ -777,6 +778,8 @@ class StudioService:
             raise StudioError("Çıktı biçimi WAV veya MP3 olmalı.")
         project = self.open(slug)
         self._validate_chapter(project, chapter_id)
+        if any(not key.startswith("slot:") for key in edits(project)):
+            return self._export_edited(slug, project, chapter_id, audio_format)
         segments = project.segments(chapter_id=chapter_id)
         missing = [str(item["ord"] + 1) for item in segments if item["state"] != "done"]
         if missing:
@@ -808,6 +811,15 @@ class StudioService:
         else:
             write(paths, target, pauses)
         return target, warnings
+
+    def _export_edited(self, slug: str, project: StudioProject, chapter_id: int | None, audio_format: str) -> tuple[Path, list[str]]:
+        """Projects with timeline edits use the timeline's own renderer, so no edit is lost here."""
+        from voxforge.studio.editor import Editor
+
+        result = Editor(self).render(slug, chapter_id=chapter_id, audio_format=audio_format)
+        return Path(result["path"]), [
+            *result["warnings"], *(f"Seviye artışı tepe korumasıyla sınırlandı: istenen {x['requested_db']:+.2f}, uygulanan {x['applied_db']:+.2f} dB." for x in result["limited"]),
+        ]
 
     @staticmethod
     def _render_gain(source: Path, target: Path, gain_db: float) -> tuple[Path, float]:
