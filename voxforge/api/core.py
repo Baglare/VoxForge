@@ -15,9 +15,11 @@ from voxforge.director.service import Director
 from voxforge.playground.quality import PlaygroundQuality
 from voxforge.playground.service import PlaygroundService
 from voxforge.studio import studio_root
+from voxforge.studio.builds import Builds
 from voxforge.studio.dubbing import Dubbing
 from voxforge.studio.editor import Editor
 from voxforge.studio.game import GameVoice
+from voxforge.studio.localization import Localization
 from voxforge.studio.service import StudioError, StudioService
 from voxforge.voices import VoiceLibrary
 from voxforge.voices.characters import CharacterLibrary
@@ -114,6 +116,7 @@ class Core:
         self.studio.confirm_upgrades = True
         self.game, self.editor = GameVoice(self.studio), Editor(self.studio)
         self.dub = Dubbing(self.editor)
+        self.localization, self.builds = Localization(self.studio), Builds(self.game)
         self.characters = CharacterLibrary(self.studio.root)
         self.director = Director(self.studio, self.characters)
         self.settings_path = self.playground.root.parent / "desktop_settings.json"
