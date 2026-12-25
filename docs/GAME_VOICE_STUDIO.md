@@ -8,8 +8,17 @@ Oyun replikleri normal bir Studio projesinde tutulur. Kuyruk, take'ler, kalite d
 2. **CSV veya JSON seç, önizle, onayla.** Önizleme hiçbir şey yazmaz. Hatalı satırlar satır numarasıyla listelenir ve içeri alınmaz. Dosya veya proje önizlemeden sonra değişirse onay geçersiz olur.
 3. **Karakterlere ses ver.** Ses, projeye kopyalanan izinli bir kayıt veya sürümlü özgün ses profilidir. Sesi olmayan karakter üretilmez; başka bir ses kendiliğinden seçilmez.
 4. **Üret.** Yalnız eksik veya değişen satırlar kuyruğa girer. Duraklat, son satırı bitirir ve kalanı bekletir. Uygulama kapansa da "devam et" kaldığı yerden sürer.
-5. **Dinle, take seç, onayla.** Onay tek bir WAV'a aittir. Metin, ses veya take değişince onay eskir; eski kayıt silinmez.
-6. **Dışa aktar.** Her dışa aktarım projenin `exports/` klasöründe yeni bir klasördür. VoxForge hiçbir oyun deposuna yazmaz.
+5. **Dinle, take seç, onayla.** Onay tek bir WAV'a aittir. Deneme sesi (TEST) onaylanamaz. Metin, ses veya take değişince onay eskir; eski kayıt silinmez.
+6. **Dışa aktar.** Tek seferlik ZIP projenin `exports/` klasörüne yazılır. Oyuna gidecek dosyalar için **Sürümler** kullanılır: numaralı paket, önceki sürümle fark ve seçtiğiniz klasöre yazma. VoxForge siz klasör seçmeden hiçbir oyun deposuna yazmaz.
+
+## Çeviri tablosu ve sürümler (VF-032)
+
+- **Çeviri tablosu** ses satırlarından ayrı durur. VoxForge CSV/JSON, Unity Localization CSV ve Unreal String Table CSV okunur ve yazılır. Metindeki satır sonları tabloda korunur; yalnız seslendirilecek metin tek satıra indirilir.
+- Metin değişince yalnız o repliğin sesi eskir. Eski metnin elle yazılmış okunuşu yeni metne taşınmaz.
+- Aynı dil için iki sütun varsa (`en` ve `en-GB`) tam eşleşen alınır, diğeri uyarıyla bildirilir.
+- **Sürüm** her repliğin metin, ses, model, ayar, kayıt ve efekt özetini saklar. Değişmeyen WAV yeniden üretilmez ve özeti aynı kalır. Eksik, hatalı veya test sesli replik varken son sürüm oluşturulamaz.
+- Seçilen klasör her zaman tek bir sürümü gösterir. Yalnız bir dilin sürümünü yazarsanız öbür dilin VoxForge dosyaları klasörden çıkar; dışarıda değiştirdiğiniz dosyalara siz onaylamadan dokunulmaz.
+- Komut satırı: [OTOMASYON.md](OTOMASYON.md).
 
 ## Dosya biçimi
 
@@ -24,6 +33,8 @@ Oyun replikleri normal bir Studio projesinde tutulur. Kuyruk, take'ler, kalite d
 | `target_duration_ms` | Hedef; ses zorla uzatılmaz veya kısaltılmaz, fark manifeste yazılır. |
 | `device_preset` | `clean`, `radio`, `old_switchboard`, `megaphone`, `phone`, `pa`, `terminal`, `room`, `distant` veya projenin kendi efekti. |
 | `voice_version`, `engine_variant` | Bilgi ve uyuşmazlık denetimi; ses veya motor değiştirmez. |
+
+VoxForge'un yazdığı CSV'lerde `=`, `+`, `-` veya `@` ile başlayan hücrenin önüne `'` konur; tablo programı onu formül diye çalıştırmasın diye. Dosya geri alınırken işaret çıkarılır, metin değişmez. JSON dosyalarında ve Unity/Unreal çıktılarında metin olduğu gibidir, çünkü oyun motoru hücreyi olduğu gibi okur.
 
 Not, süre veya efekt değişikliği sesi yeniden ürettirmez. Yeni dosyada olmayan satırlar bildirilir, silinmez.
 

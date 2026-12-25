@@ -40,12 +40,12 @@ from voxforge.text import LANGUAGES
 from voxforge.voices import is_design_key
 from voxforge.voices.characters import PERMISSIONS, STYLES
 
-VERSION = "1.0.0-rc.1"
+VERSION = "1.0.0-rc.2"
 TOKEN_HEADER = "x-voxforge-token"
 MAX_UPLOAD = 8 * 1024**3
 MAX_TEXT_UPLOAD = 200 * 1024**2
 USER_ERRORS = (StudioError, ModelError, WorkerError, GpuBusy, RunRecordError, ValueError, KeyError)
-CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 log = logging.getLogger("voxforge.api")
 
 J = Body(default_factory=dict)

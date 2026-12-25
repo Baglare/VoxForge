@@ -43,6 +43,23 @@ class AutomationTests(unittest.TestCase):
         cls.table = cls.tables / "satirlar.csv"
         cls.table.write_text("line_id,character_id,language,source_text\n" + "".join(f"a{i},pilot,tr,Deneme satırı {i}.\n" for i in range(3)), encoding="utf-8")
 
+    def test_token_covers_the_exact_audio_and_kind(self) -> None:
+        user = Automation(self.core)
+        slug = user.call("create_project", {"name": "Sürüm", "engine": "mock", "execute": True})["project"]
+        dry = user.call("import_table", {"project": slug, "file": str(self.table)})
+        user.call("import_table", {"project": slug, "file": str(self.table), "token": dry["token"], "execute": True})
+        self.core.game.generate(slug)
+        self.core.studio.wait(slug, 60)
+        token = user.call("build_plan", {"project": slug, "kind": "trial"})["token"]
+        with self.assertRaisesRegex(AutomationError, "sonra değişti"):
+            user.call("build", {"project": slug, "kind": "final", "token": token, "execute": True})
+        self.core.studio.set_spoken(slug, self.core.game.lines(slug)[0]["segment_id"], "Bambaşka bir cümle.")
+        self.core.game.generate(slug)
+        self.core.studio.wait(slug, 60)
+        with self.assertRaisesRegex(AutomationError, "sonra değişti"):
+            user.call("build", {"project": slug, "kind": "trial", "token": token, "execute": True})
+        self.assertEqual(self.core.builds.list(slug), [])
+
     def test_translation_table_becomes_voice_lines(self) -> None:
         user, table = Automation(self.core), Path(__file__).resolve().parents[1] / "examples" / "localization" / "ornek_diyalog.csv"
         slug = user.call("create_project", {"name": "İki dil", "engine": "mock", "execute": True})["project"]

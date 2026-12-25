@@ -73,12 +73,16 @@ Deneme sesiyle, model olmadan çalışır. `TOKEN` yerine bir önceki komutun ve
 ```
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 -m voxforge.cli --data C:\VoxForgeDeneme build-plan --project liman
+.\.venv\Scripts\python.exe -X utf8 -m voxforge.cli --data C:\VoxForgeDeneme build-plan --project liman --kind trial
 ```
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m voxforge.cli --data C:\VoxForgeDeneme build --project liman --kind trial --token TOKEN --execute
 ```
+
+`build-plan` belirteci sürüm türünü ve her repliğin sesini kapsar. Aradan bir ses değişirse `build` reddeder ve yeni deneme ister.
+
+Masaüstü ile komut satırı aynı anda üretim isterse ekran kartını ilk başlayan kullanır. Öbürünün satırları hataya düşmez, sırada bekler; kart boşalınca **Devam et** veya `resume` ile sürer.
 
 `generate` komutunu `--wait` olmadan çağırırsanız işler yalnız kuyruğa girer; üretimi masaüstü veya `resume --wait` yapar.
 

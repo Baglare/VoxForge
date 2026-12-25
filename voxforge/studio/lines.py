@@ -86,7 +86,7 @@ def read_rows(data: bytes, suffix: str) -> tuple[list[dict[str, Any]], list[str]
                 row: dict[str, Any] = {"_row": reader.line_num}
                 if len(values) != len(columns):
                     row["_error"] = f"{len(columns)} sütun bekleniyor, {len(values)} var."
-                row.update(zip(columns, values))
+                row.update(zip(columns, map(read_cell, values)))
                 rows.append(row)
         except csv.Error as exc:
             raise LineError(f"CSV satır {reader.line_num}: {exc}") from exc
@@ -388,8 +388,15 @@ def assign_character(project: StudioProject, character_id: str, voice_key: str |
     return project.assign_voice(ids, voice_key)
 
 
+def refuse_test_audio(project: StudioProject) -> None:
+    if project.settings.engine_id == "mock":
+        raise LineError("Deneme sesi onaylanamaz. Onay, gerçek motorla üretilmiş ve dinlenmiş ses içindir.")
+
+
 def approve(project: StudioProject, segment_ids: Iterable[int], approved: bool = True) -> int:
     """Approval belongs to one exact WAV; another take or a new text makes it outdated."""
+    if approved:
+        refuse_test_audio(project)
     wanted = set(segment_ids)
     changed = 0
     items = [line for line in lines(project) if line["segment_id"] in wanted]
@@ -402,6 +409,15 @@ def approve(project: StudioProject, segment_ids: Iterable[int], approved: bool =
                 (line["audio_sha256"] if approved else None, utc_now_iso() if approved else None, line["segment_id"]),
             ).rowcount
     return changed
+
+
+def sheet_cell(value: Any) -> Any:
+    """Text a spreadsheet would run as a formula gets a leading apostrophe; ``read_cell`` takes it off again."""
+    return f"'{value}" if isinstance(value, str) and re.match(r"'*[=+\-@\t]", value) else value
+
+
+def read_cell(value: str) -> str:
+    return value[1:] if re.match(r"'+[=+\-@\t]", value) else value
 
 
 def export_rows(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -421,4 +437,4 @@ def write_table(path: Path, rows: list[dict[str, Any]], columns: Iterable[str]) 
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(columns), extrasaction="ignore")
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({name: sheet_cell(value) for name, value in row.items()} for row in rows)

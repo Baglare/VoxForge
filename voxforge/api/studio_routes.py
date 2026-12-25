@@ -297,9 +297,29 @@ def add_routes(app: FastAPI, core: Core, tickets: Tickets, tasks: Tasks, tools: 
     def room(room_id: str) -> dict:
         return room_view(rooms.view(room_id))
 
-    def make_room(room_id: str) -> dict[str, Any]:
-        maker = blind.playground_maker(core.playground, voice_file, lambda item: VoxControls.from_dict(item["controls"]) if item.get("controls") else None)
-        return {**tasks.start("voice", "Kör dinleme sesleri", lambda step: {"made": rooms.make(room_id, maker, step)}, project=f"dinleme/{room_id}", steps=True), "room": room_id}
+    def scene_maker(about: dict[str, Any]) -> blind.Maker:
+        """The same stretch of a project in one of its finishes; no speech is generated."""
+        slug = about["project"]
+        project = studio.open(slug)
+
+        def maker(_text: str, _language: str, item: dict[str, Any], folder: Path) -> dict[str, Any]:
+            made = core.editor.preview(slug, about["start_ms"], about["end_ms"], variant=item["about"])
+            shutil.move(made["path"], folder / "scene.wav")
+            return {"wav": folder / "scene.wav", "record": {"variant": item["about"], "lufs": made["lufs"], "true_peak_dbtp": made["true_peak_dbtp"], "missing": len(made["missing"]), "mock": project.settings.engine_id == "mock"}}
+
+        return maker
+
+    def make_room(room_id: str, *, new: bool = False) -> dict[str, Any]:
+        view = rooms.view(room_id)
+        scene = view["kind"] == "scene"
+        maker = scene_maker(view["about"]) if scene else blind.playground_maker(core.playground, voice_file, lambda item: VoxControls.from_dict(item["controls"]) if item.get("controls") else None)
+        lane, label = ("export", "Sahne karşılaştırması") if scene else ("voice", "Kör dinleme sesleri")
+        try:
+            return {**tasks.start(lane, label, lambda step: {"made": rooms.make(room_id, maker, step)}, project=f"dinleme/{room_id}", steps=True), "room": room_id}
+        except StudioError:
+            if new:
+                rooms.discard(room_id)
+            raise
 
     @app.post("/api/rooms")
     def room_create(body: dict = J) -> dict:
@@ -312,7 +332,7 @@ def add_routes(app: FastAPI, core: Core, tickets: Tickets, tasks: Tasks, tools: 
             texts, found = body.get("texts") or [], [candidate(item) for item in body.get("candidates") or []]
         else:
             raise StudioError("Oda türü geçersiz.")
-        return make_room(rooms.create(kind, str(body.get("title") or ""), texts, found, about=body.get("about")))
+        return make_room(rooms.create(kind, str(body.get("title") or ""), texts, found, about=body.get("about")), new=True)
 
     @app.post("/api/rooms/{room_id}")
     def room_action(room_id: str, body: dict = J) -> Any:
@@ -351,13 +371,7 @@ def add_routes(app: FastAPI, core: Core, tickets: Tickets, tasks: Tasks, tools: 
         start, end = int(body["start_ms"]), int(body["end_ms"])
         variants = [("Ham kayıtlar", "raw"), ("Şimdiki düzenleme", "current")] + ([("Önerilen mastering", "proposed")] if core.editor.view(slug)["master"] else [])
         room_id = rooms.create("scene", str(body.get("title") or project.name), [{"text": f"{project.name}, {start // 1000}–{end // 1000}. saniye", "language": project.settings.language}], [{"name": name, "about": key} for name, key in variants], about={"project": slug, "start_ms": start, "end_ms": end})
-
-        def maker(_text: str, _language: str, item: dict[str, Any], folder: Path) -> dict[str, Any]:
-            made = core.editor.preview(slug, start, end, variant=item["about"])
-            shutil.move(made["path"], folder / "scene.wav")
-            return {"wav": folder / "scene.wav", "record": {"variant": item["about"], "lufs": made["lufs"], "true_peak_dbtp": made["true_peak_dbtp"], "missing": len(made["missing"]), "mock": project.settings.engine_id == "mock"}}
-
-        return {**tasks.start("export", "Sahne karşılaştırması", lambda step: {"made": rooms.make(room_id, maker, step)}, project=f"dinleme/{room_id}", steps=True), "room": room_id}
+        return make_room(room_id, new=True)
 
     # ---- lip timing and speech-to-speech: contracts ----------------------------------------------------
     @app.get("/api/experimental")

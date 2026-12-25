@@ -1,6 +1,8 @@
-# VoxForge masaüstü (VF-030)
+# VoxForge masaüstü (VF-030, VF-034)
 
-VoxForge artık tek pencerede çalışır: hızlı ses, ses kütüphanesi, oyun sesleri, kitap ve dublaj, yönetmen, editör ve modeller. Ses üreten kısım aynı Python çekirdeğidir. Gradio arayüzü ve komut satırı yedek olarak duruyor.
+İlk kez açıyorsanız [QUICKSTART.md](QUICKSTART.md) yeterlidir; burada pencerenin ayrıntıları var.
+
+VoxForge tek pencerede çalışır: hızlı ses, ses kütüphanesi, oyun seslendirme, kitap ve dublaj, yönetmen, editör ve modeller. Ses üreten kısım aynı Python çekirdeğidir. Gradio arayüzü ve komut satırı yedek olarak duruyor.
 
 ## Açmak
 
@@ -34,16 +36,28 @@ Motor ilk üretimde belleğe yüklenir; program açılırken hiçbir model yükl
 1. **Modeller** sayfasında adayı açın. Kaynak adresi, tam sürüm, lisans, boyut ve elle kurulum adımları orada yazar.
 2. Dosyaları kendiniz indirip gösterilen klasöre koyun. Başka klasör kullanacaksanız **Klasör seç** ile gösterin.
 3. **Dosyaları denetle** düğmesine basın. Eksik, yanlış boyutta veya içeriği farklı dosyalar tek tek listelenir.
-4. Durum "Gerçek model denemesine hazır" olunca motor seçilebilir. Bir motor bu bilgisayarda ses üretmeden "çalıştı" diye işaretlenmez.
+4. Durum "Kurulu, doğrulanmadı" olunca motor seçilebilir. Öbür durumlar "Eksik model", "Eksik çalışma ortamı" ve "Deneysel, kapalı"dır. Bir motor bu bilgisayarda ses üretmeden doğrulanmış sayılmaz.
 
 Ayrıntı ve komut satırı karşılıkları: [MODEL_MANAGER.md](MODEL_MANAGER.md).
+
+## Ekranlar
+
+| Yer | Ne var |
+|---|---|
+| Ana sayfa | Dört başlangıç kartı, son projeler ve son işler |
+| Hızlı ses | Metin, dil, ses, model; CFG, adım ve seed "Gelişmiş" altında |
+| Oyun seslendirme | Proje içinde sırayla çeviri tablosu, karakter ve sesler, üretim planı, kalite haritası, sürümler ve klasöre yazma |
+| Kitap ve dublaj | Kitap, altyazı ve metin; üretim planı ve kalite haritası oyunla aynı düzendedir |
+| Ses kütüphanesi | Sesler, izin ve kaynak, referans incelemesi, kayıt stüdyosu |
+| Dinleme odası | Adı gizli A/B/C karşılaştırması: ses seçimi, karakter ayarı, okunuş ve sahne |
+| İşler (üst çubuk) | Süren ve biten bütün işler, hata, durdur, yeniden dene, dosyayı göster |
 
 ## Klavye
 
 | Tuş | İş |
 |---|---|
 | Boşluk | Çal veya duraklat |
-| Alt+1 … Alt+0 | Sayfalar arasında geçiş |
+| Alt+1 … Alt+9 | Sol menüdeki sayfalar arasında geçiş |
 | Ctrl+Z, Ctrl+Y | Editörde geri al, yinele |
 | Sol ve sağ ok | Çizelgede imleci taşı |
 
@@ -82,6 +96,12 @@ npx --offline tsc --noEmit
 npx --offline vite build
 ```
 
+Pencereyi masaüstünüze dokunmadan, ayrı bir Windows masaüstünde ve sessiz denemek için (`--args` en sonda durur ve Electron'a olduğu gibi geçer):
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 scripts\desktop\window_check.py --help
+```
+
 `electron` paketi bilerek bağımlılık listesinde değildir: npm paketi, dosyası eksikse kendisi indirme yapar.
 
 ## Güvenlik
@@ -95,6 +115,8 @@ npx --offline vite build
 
 ## Sınırlar
 
-- Gerçek GPU motorlarıyla pencere içinden üretim henüz denenmedi; sabah listesinde duruyor.
 - Editör tek kanallı satır düzeni için tasarlandı; satır taşıma yerine duraklama ve dublaj yuvası kullanılır.
-- Ekran okuyucuyla deneme yapılmadı.
+- Editörde satır genişliği sesi hazır olmayan satırda metin uzunluğunu gösterir, süreyi değil.
+- İngilizce arayüz yalnız menü ve temel düğmeleri kapsar.
+- Ekran okuyucuyla ve yalnız klavyeyle tam gezinti denenmedi.
+- Neyin gerçek modelle, neyin yalnız test sesiyle denendiği: [VF031-034-REPORT.md](vf031-034/VF031-034-REPORT.md).

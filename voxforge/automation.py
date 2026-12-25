@@ -274,14 +274,14 @@ class Automation:
             "segments": [line["segment_id"] for line in chosen], "token": self._token([project, view["engine"], [[line["segment_id"], line["cache_key"], line["state"]] for line in chosen]]),
         }
 
-    def build_plan(self, project: str, master: str = "", denoise: bool = False, channels: int = 1, mapping: str = "none", languages: list[str] | None = None) -> dict[str, Any]:
-        """Sıradaki ses sürümünün denemesi."""
+    def build_plan(self, project: str, master: str = "", denoise: bool = False, channels: int = 1, mapping: str = "none", languages: list[str] | None = None, kind: str = "final") -> dict[str, Any]:
+        """Sıradaki ses sürümünün denemesi. ``kind``: final veya trial; belirteç yalnız bu tür ve bu sesler için geçerlidir."""
         options = checked_options({"master": master, "denoise": denoise, "channels": channels, "mapping": mapping, "languages": languages or []})
         view = self.core.builds.plan(project, options)
         rows = [row for row in view["rows"] if row["status"] != "same" or row["need"] != "none"]
         return {
-            **{key: view[key] for key in ("options", "base", "next", "counts", "needs", "removed", "estimate", "mock", "license", "model", "final_ready", "final_blockers")},
-            "rows": [{key: row[key] for key in ("stem", "status", "reasons", "need")} for row in rows[:MAX_LIMIT]], "token": self._token([project, options, view["next"], [[row["stem"], row["status"], row["need"]] for row in view["rows"]]]),
+            "kind": kind, **{key: view[key] for key in ("options", "base", "base_problem", "next", "counts", "needs", "removed", "estimate", "mock", "license", "model", "final_ready", "final_blockers")},
+            "rows": [{key: row[key] for key in ("stem", "status", "reasons", "need")} for row in rows[:MAX_LIMIT]], "token": self._token([project, kind, options, view["next"], [[row["stem"], row["status"], row["need"], row["content"]] for row in view["rows"]]]),
         }
 
     # ---- write -----------------------------------------------------------------------------------------
@@ -382,7 +382,7 @@ class Automation:
 
     def build(self, project: str, token: str = "", kind: str = "final", label: str = "", master: str = "", denoise: bool = False, channels: int = 1, mapping: str = "none", languages: list[str] | None = None, execute: bool = False) -> dict[str, Any]:
         """Proje içinde sıradaki numaralı ses sürümünü oluştur. Proje klasöründen çıkmaz."""
-        plan = self.build_plan(project, master, denoise, channels, mapping, languages)
+        plan = self.build_plan(project, master, denoise, channels, mapping, languages, kind)
         if not execute:
             return self._dry(**{key: value for key, value in plan.items() if key != "rows"})
         self._same(token, plan["token"])

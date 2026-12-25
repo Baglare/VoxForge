@@ -5,13 +5,14 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 from voxforge.audio import acoustics
 from voxforge.playground.workers import EngineManager
 from voxforge.quality import continuity, scoring
-from voxforge.studio import heatmap
+from voxforge.studio import heatmap, lines
 from voxforge.studio.service import StudioService
 
 RATE = 48000
@@ -97,7 +98,8 @@ class HeatmapTests(unittest.TestCase):
             view = heatmap.board(service, slug)
             self.assertEqual((view["counts"]["mock"], view["continuity"]["measured"], view["ready"]), (view["total"], 0, view["total"]))
             first = view["lines"][0]
-            self.assertEqual(heatmap.accept(service, slug, [first["id"]]), 1)
+            with patch.object(lines, "refuse_test_audio"):  # onayın sese bağlılığı sınanıyor
+                self.assertEqual(heatmap.accept(service, slug, [first["id"]]), 1)
             self.assertEqual(heatmap.measure(service, slug)["measured"], len({row["audio_path"] for row in view["lines"]}))
             self.assertEqual(heatmap.measure(service, slug)["measured"], 0)
             service.update_source(slug, first["id"], "Birinci cümle değişti artık.")

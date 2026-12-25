@@ -65,6 +65,28 @@ def _unescape(text: str) -> str:
     return re.sub(r"\\(.)", lambda match: _ESCAPES.get(match.group(1), match.group(0)), text)
 
 
+def _written(text: Any) -> str:
+    """On-screen text keeps its line breaks and inner spaces; only the speech made from it is one line."""
+    return str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _one_per_language(codes: dict[str, str], warnings: list[str]) -> dict[str, str]:
+    """``{column: code}`` -> ``{column: language}``. ``en`` wins over ``en-GB``; what is left out is named."""
+    kept: dict[str, str] = {}
+    for column, code in sorted(codes.items(), key=lambda item: item[1].strip().lower() != locale_language(item[1])):
+        language = locale_language(code)
+        first = next((name for name, taken in kept.items() if taken == language), None)
+        if first is None:
+            kept[column] = language
+        else:
+            warnings.append(f"{LANGUAGES.get(language, language)} için iki sütun var: {first} alındı, {column} alınmadı.")
+    return kept
+
+
 def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r").replace('"', '\\"')
 
@@ -120,9 +142,10 @@ def read_table(data: bytes, suffix: str, *, source_language: str, language: str 
         for number, item in enumerate(content["entries"], start=1):
             if not isinstance(item, dict) or not isinstance(item.get("texts", {}), dict):
                 raise StudioError(f"JSON kaydı {number} geçersiz.")
+            given = {code: value for code, value in item.get("texts", {}).items() if isinstance(value, dict)}
             texts = {
-                locale_language(code): {"text": str(value.get("text") or ""), "spoken": str(value.get("spoken") or "")}
-                for code, value in item.get("texts", {}).items() if isinstance(value, dict)
+                language: {"text": str(given[code].get("text") or ""), "spoken": str(given[code].get("spoken") or "")}
+                for code, language in _one_per_language({code: code for code in given}, warnings).items()
             }
             fields |= {name for name in BASE_COLUMNS if name in item} - {"key"}
             rows.append({**{name: item.get(name) for name in BASE_COLUMNS}, "string_key": item.get("key"), "row": number, "texts": texts})
@@ -140,7 +163,7 @@ def read_table(data: bytes, suffix: str, *, source_language: str, language: str 
                 })
         elif kind == "unity":
             locales = {name: _UNITY.match(name) for name in columns if _UNITY.match(name)}
-            texts_in = {name: locale_language(match[2]) for name, match in locales.items() if not match[3]}
+            texts_in = _one_per_language({name: match[2] for name, match in locales.items() if not match[3]}, warnings)
             fields |= {"context"} if "Shared Comments" in columns else set()
             for number, item in found:
                 rows.append({
@@ -151,14 +174,15 @@ def read_table(data: bytes, suffix: str, *, source_language: str, language: str 
             if "key" not in columns and "line_id" not in columns:
                 raise StudioError("Tabloda key veya line_id sütunu olmalı. Unity için Key ve English(en), Unreal için Key ve SourceString beklenir.")
             fields |= (set(BASE_COLUMNS) & set(columns)) - {"key"}
-            languages = {name[5:]: name for name in columns if name.startswith("text_")}
+            languages = _one_per_language({name: name[5:] for name in columns if name.startswith("text_")}, warnings)
             unknown = [name for name in columns if name not in BASE_COLUMNS and not re.fullmatch(r"(?:text|spoken)_[A-Za-z_-]+", name)]
             if unknown:
                 warnings.append(f"Tanınmayan sütunlar alınmadı: {', '.join(unknown)}")
             for number, item in found:
+                item = {name: store.read_cell(value) for name, value in item.items()}
                 rows.append({
                     **{name: item.get(name, "") for name in BASE_COLUMNS}, "row": number, "string_key": item.get("key") or item.get("line_id", ""),
-                    "texts": {locale_language(code): {"text": item.get(name, ""), "spoken": item.get(f"spoken_{code}", "")} for code, name in languages.items()},
+                    "texts": {language: {"text": item.get(name, ""), "spoken": item.get(f"spoken_{name[5:]}", "")} for name, language in languages.items()},
                 })
     else:
         raise StudioError("Yalnız CSV veya JSON içe aktarılır.")
@@ -205,7 +229,7 @@ def _clean(row: dict[str, Any], source_language: str) -> tuple[dict[str, Any], l
             errors.append("target_duration_ms 100 ile 600000 arasında tam sayı olmalı.")
     values["texts"] = {}
     for code, item in row["texts"].items():
-        text, spoken = (" ".join(item[name].split()) for name in ("text", "spoken"))
+        text, spoken = _written(item["text"]), _one_line(item["spoken"])
         if max(len(text), len(spoken)) > store.MAX_LINE_CHARS:
             errors.append(f"{code}: metin en fazla {store.MAX_LINE_CHARS} karakter olabilir.")
         if text or spoken:
@@ -275,7 +299,7 @@ class Localization:
             return "outdated"
         if line is None:
             return "no_line" if entry["character_id"] else "no_character"
-        if line["source_text"] != text["text"] or (text["spoken_text"] and line["spoken_text"] != text["spoken_text"]):
+        if line["source_text"] != _one_line(text["text"]) or (text["spoken_text"] and line["spoken_text"] != text["spoken_text"]):
             return "text_changed"
         return "ready" if line["state"] == "done" else "stale_audio" if line["changed"] else "waiting"
 
@@ -401,9 +425,12 @@ class Localization:
 
     # ---- edits ---------------------------------------------------------------------------------
     def edit(self, slug: str, entry_id: int, language: str, text: str, spoken: str = "", *, origin: str = "manual") -> None:
-        """A typed translation (also confirms an outdated one when saved again unchanged)."""
+        """A typed translation (also confirms an outdated one when saved again unchanged).
+
+        A stored reading belongs to its text: when only the text is new, the reading goes with the old one.
+        """
         project = self._project(slug)
-        text, spoken = " ".join((text or "").split()), " ".join((spoken or "").split())
+        text, spoken = _written(text), _one_line(spoken or "")
         if language not in LANGUAGES or origin not in ("manual", "model") or max(len(text), len(spoken)) > store.MAX_LINE_CHARS or (spoken and not text):
             raise StudioError("Dil veya metin geçersiz.")
         now = utc_now_iso()
@@ -411,6 +438,9 @@ class Localization:
             entry = db.execute("SELECT * FROM loc_entry WHERE id = ?", (entry_id,)).fetchone()
             if entry is None:
                 raise StudioError("Tablo satırı bulunamadı.")
+            before = db.execute("SELECT text, spoken_text FROM loc_text WHERE entry_id = ? AND language = ?", (entry_id, language)).fetchone()
+            if before and spoken == before["spoken_text"] and _one_line(text) != _one_line(before["text"]):
+                spoken = ""
             if language == entry["source_language"]:
                 if not text:
                     raise StudioError("Kaynak metin boş olamaz.")
@@ -514,7 +544,8 @@ class Localization:
                 for entry in entries
             ]
         with target.open("w", encoding="utf-8-sig" if kind == "voxforge" else "utf-8", newline="") as handle:
-            csv.writer(handle, quoting=csv.QUOTE_ALL if kind == "unreal" else csv.QUOTE_MINIMAL).writerows([header, *rows])
+            # Unity ve Unreal hücreyi olduğu gibi okur; tablo programı koruması yalnız VoxForge biçimindedir
+            csv.writer(handle, quoting=csv.QUOTE_ALL if kind == "unreal" else csv.QUOTE_MINIMAL).writerows([header, *([store.sheet_cell(value) for value in row] for row in rows)] if kind == "voxforge" else [header, *rows])
         return target
 
     # ---- optional local model ----------------------------------------------------------------------
@@ -535,7 +566,7 @@ class Localization:
             )
             prompt = json.dumps({"lines": [{"id": entry["id"], "text": entry["source_text"], "context": entry["context"], "speaker": entry["character_id"]} for entry in batch]}, ensure_ascii=False)
             try:
-                found = {line["id"]: " ".join(str(line["text"]).split()) for line in json.loads(model.generate(system, prompt, schema))["lines"]}
+                found = {line["id"]: _written(line["text"]) for line in json.loads(model.generate(system, prompt, schema))["lines"]}
             except (ValueError, KeyError, TypeError) as exc:
                 raise StudioError(f"{model.name}: yanıt okunamadı. Tablo değişmedi.") from exc
             if set(found) != set(ids) or not all(0 < len(text) <= store.MAX_LINE_CHARS for text in found.values()):

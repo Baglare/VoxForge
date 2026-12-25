@@ -76,10 +76,10 @@ def _state(item: dict[str, Any], drift: dict[str, Any], mock: bool) -> tuple[str
     reasons = [finding.get("message") or finding["label"] for finding in findings]
     drifting = [finding["message"] for finding in drift["findings"]] if drift["status"] == "check" else []
     best = findings[0]["confidence"] if findings else None
-    if item["accepted"]:
-        return "accepted", ["Bu kaydı dinleyip onayladınız.", *reasons, *drifting], None
     if mock:
         return "mock", ["Sentetik ton; gerçek motorla üretilmedi."], None
+    if item["accepted"]:
+        return "accepted", ["Bu kaydı dinleyip onayladınız.", *reasons, *drifting], None
     verdict = (report or {}).get("verdict")
     if verdict == "problem":
         return "problem", reasons + drifting, best
@@ -125,11 +125,13 @@ def measure(service: StudioService, slug: str, progress: Any = None) -> dict[str
 def accept(service: StudioService, slug: str, segment_ids: list[int], accepted: bool = True) -> int:
     """A person's yes for these exact WAVs; new audio makes it outdated. Works for books and games."""
     project = service.open(slug)
-    if project.kind == "game":
-        try:
+    try:
+        if project.kind == "game":
             return line_store.approve(project, segment_ids, accepted)
-        except line_store.LineError as exc:
-            raise StudioError(str(exc)) from exc
+        if accepted:
+            line_store.refuse_test_audio(project)
+    except line_store.LineError as exc:
+        raise StudioError(str(exc)) from exc
     chosen = [item for item in project.segments() if item["id"] in set(segment_ids)]
     if accepted and any(item["state"] != "done" for item in chosen):
         raise StudioError("Yalnız sesi hazır satırlar onaylanabilir.")

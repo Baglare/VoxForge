@@ -85,7 +85,12 @@ class Builds:
         project = self.game._project(slug)
         lines, voices, effects = self._lines(project, options), project.voices(), store.effect_presets(project)
         history = self.list(slug)
-        previous = self.manifest(slug, base or history[0]["id"]) if history else None
+        previous = problem = None
+        if history:
+            try:
+                previous = self.manifest(slug, base or history[0]["id"])
+            except StudioError as exc:  # bozuk eski kayıt yeni sürümü engellemez, yalnız karşılaştırma yapılamaz
+                problem = f"{exc} Karşılaştırma yapılamadı; bütün replikler yeni sayıldı."
         old = {store.file_stem(item): item for item in previous["lines"]} if previous else {}
         needs_voice = self.service._engine_spec(project.settings.engine_id)["needs_reference"]
         rows = []
@@ -103,13 +108,14 @@ class Builds:
             rows.append({
                 "stem": stem, "segment_id": line["segment_id"], "line_id": line["line_id"], "language": line["language"], "variant": line["variant"], "character_id": line["character_id"],
                 "text": line["source_text"], "status": "new" if before is None else "changed" if reasons else "same", "reasons": reasons, "need": need, "characters": len(line["spoken_text"]), "duration_ms": line["duration_ms"],
+                "content": hashlib.sha256(json.dumps([now, line["audio_sha256"]], sort_keys=True, default=str).encode()).hexdigest()[:16],
             })
         engine = project.settings.engine_id
         counts = {name: sum(row["status"] == name for row in rows) for name in ("new", "changed", "same")} | {"removed": len(old)}
         needs = {name: sum(row["need"] == name for row in rows) for name in NEEDS}
         blocked = needs["voice"] + needs["failed"] + needs["review"] + needs["synthesis"]
         return {
-            "options": options, "base": previous["number"] if previous else None, "next": (history[0]["id"] if history else 0) + 1, "rows": rows, "counts": counts, "needs": needs,
+            "options": options, "base": previous["number"] if previous else None, "base_problem": problem, "next": (history[0]["id"] if history else 0) + 1, "rows": rows, "counts": counts, "needs": needs,
             "removed": sorted(old), "status_labels": STATUS, "need_labels": NEEDS, "estimate": self._estimate(project, lines, rows, options), "mock": engine == "mock", "engine": engine,
             "license": "TEST/MOCK" if engine == "mock" else self.game.license(engine), "model": self._model_state(engine),
             "final_ready": bool(rows) and not blocked and engine != "mock",
@@ -399,7 +405,7 @@ class Builds:
         handle = io.StringIO(newline="")
         writer = csv.DictWriter(handle, fieldnames=list(columns), extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({name: store.sheet_cell(value) for name, value in row.items()} for row in rows)
         return handle.getvalue()
 
     def _mapping(self, slug: str, manifest: dict[str, Any]) -> str:

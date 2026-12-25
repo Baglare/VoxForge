@@ -822,6 +822,17 @@ class StudioProject:
                 ).rowcount
             )
 
+    def requeue_job(self, job: dict[str, Any]) -> bool:
+        """Give a claimed job back untouched, e.g. because another process holds the GPU."""
+        with self.store.transaction() as db:
+            return bool(
+                db.execute(
+                    "UPDATE job SET status = 'queued', attempts = attempts - 1, started_at = NULL, worker_id = NULL, heartbeat_at = NULL"
+                    " WHERE id = ? AND status = 'running' AND worker_id = ?",
+                    (job["id"], job["worker_id"]),
+                ).rowcount
+            )
+
     def current_key_for(self, segment_id: int) -> str | None:
         with self.store.connect() as db:
             row = db.execute("SELECT spoken_text, voice_id, language, style FROM segment WHERE id = ?", (segment_id,)).fetchone()

@@ -42,6 +42,10 @@ class WorkerError(RuntimeError):
     """Engine worker failed to start, crashed or rejected a request."""
 
 
+class EngineBusy(WorkerError):
+    """Another VoxForge process holds the GPU. Nothing is wrong with the request; it can run later."""
+
+
 def data_root() -> Path:
     configured = os.environ.get("AVENOX_DATA_ROOT")
     if configured:
@@ -245,7 +249,7 @@ class EngineManager:
             try:
                 self.gpu.acquire(self.gpu_wait)
             except GpuBusy as exc:
-                raise WorkerError(str(exc)) from exc
+                raise EngineBusy(str(exc)) from exc
         try:
             return self._launch(engine, device, Path(python), spec)
         except BaseException:

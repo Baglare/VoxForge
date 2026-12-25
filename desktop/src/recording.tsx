@@ -17,17 +17,21 @@ interface Live { stop(): void; parts: Float32Array[]; rate: number }
 
 /** The microphone opens with the button and closes with it. Nothing listens in between. */
 function Microphone({ script, onDone, disabled, waiting }: { script: string; onDone(file: File): void; disabled: boolean; waiting: boolean }) {
-  const { notify } = useApp(), [on, setOn] = useState(false), [level, setLevel] = useState({ peak: 0, rms: 0, clipped: 0, time: 0, quiet: 0 }), live = useRef<Live | null>(null), finish = useRef(onDone);
+  const { notify } = useApp(), [on, setOn] = useState(false), [level, setLevel] = useState({ peak: 0, rms: 0, clipped: 0, time: 0, quiet: 0 }), live = useRef<Live | null>(null), finish = useRef(onDone), gone = useRef(false);
   finish.current = onDone;
   const end = (keep: boolean) => { const now = live.current; live.current = null; if (!now) return; now.stop(); setOn(false); if (keep && now.parts.length) finish.current(wav(now.parts, now.rate)); };
-  useEffect(() => () => end(false), []);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; end(false); }; }, []);
   const start = async () => {
+    let close = () => {};
     try {
       await window.voxforge?.microphone(true);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
       await window.voxforge?.microphone(false); // izin yalnız bu açılış içindi
       const context = new AudioContext(), parts: Float32Array[] = [];
+      close = () => { stream.getTracks().forEach((track) => track.stop()); void context.close(); };
+      if (gone.current) return close(); // izin beklenirken sayfadan çıkıldı
       await context.audioWorklet.addModule(new URL("recorder.js", document.baseURI).href);
+      if (gone.current) return close();
       const node = new AudioWorkletNode(context, "vox-recorder"), held = { peak: 0, clipped: 0, samples: 0, shown: 0, sum: 0, count: 0, quiet: 0 };
       node.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
         parts.push(data);
@@ -42,11 +46,12 @@ function Microphone({ script, onDone, disabled, waiting }: { script: string; onD
         }
       };
       context.createMediaStreamSource(stream).connect(node);
-      live.current = { parts, rate: context.sampleRate, stop: () => { stream.getTracks().forEach((track) => track.stop()); void context.close(); } };
+      live.current = { parts, rate: context.sampleRate, stop: close };
       player.audio.pause();
       setLevel({ peak: 0, rms: 0, clipped: 0, time: 0, quiet: 0 });
       setOn(true);
     } catch (problem) {
+      close();
       await window.voxforge?.microphone(false);
       const name = (problem as Error).name;
       notify(name === "NotAllowedError" ? "Mikrofon izni verilmedi. Windows'un mikrofon gizlilik ayarını denetleyin veya hazır bir WAV seçin." : name === "NotFoundError" ? "Bağlı mikrofon bulunamadı. Hazır bir WAV seçebilirsiniz." : `Kayıt açılamadı: ${(problem as Error).message}`, true);

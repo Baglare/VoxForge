@@ -8,11 +8,13 @@ count as acceptance; closing a room never changes a project, a card or a default
 
 from __future__ import annotations
 
+import functools
 import json
 import random
 import re
 import secrets
 import shutil
+import threading
 import uuid
 from pathlib import Path
 from statistics import mean
@@ -31,6 +33,15 @@ MIN_CLIPS_FOR_DEFAULT = 6
 Maker = Callable[[str, str, dict[str, Any], Path], dict[str, Any]]
 
 
+def _locked(method: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(method)
+    def run(self: "ListeningRooms", *args: Any, **kwargs: Any) -> Any:
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return run
+
+
 class RoomError(ValueError):
     """User-facing listening room problem."""
 
@@ -38,6 +49,7 @@ class RoomError(ValueError):
 class ListeningRooms:
     def __init__(self, studio_root: Path) -> None:
         self.root = Path(studio_root) / ".listening"
+        self._lock = threading.RLock()  # puanlar art arda gelir; okuyup yazma bölünmemeli
 
     def _folder(self, room_id: str) -> Path:
         if not isinstance(room_id, str) or not _ID.fullmatch(room_id):
@@ -77,6 +89,12 @@ class ListeningRooms:
         self._write(room)
         return room["id"]
 
+    def discard(self, room_id: str) -> None:
+        """Drop a room that never got a clip (its work could not start)."""
+        if self._read(room_id)["clips"]:
+            raise RoomError("Sesi olan oda silinmez.")
+        shutil.rmtree(self._folder(room_id))
+
     def make(self, room_id: str, maker: Maker, progress: Callable[[float], None] | None = None) -> int:
         """Produce the missing clips one after another; a repeated call continues where it stopped."""
         room = self._read(room_id)
@@ -109,6 +127,7 @@ class ListeningRooms:
         return len(todo)
 
     # ---- listening ---------------------------------------------------------------------------------
+    @_locked
     def view(self, room_id: str) -> dict[str, Any]:
         """What the listener may see. Candidate names and settings only after closing."""
         room, folder = self._read(room_id), self._folder(room_id)
@@ -139,6 +158,7 @@ class ListeningRooms:
                     continue
         return sorted(found, key=lambda item: item["created_at"], reverse=True)
 
+    @_locked
     def rate(self, room_id: str, clip_id: str, scores: dict[str, int], note: str = "") -> None:
         room = self._read(room_id)
         if room["state"] != "listening":
@@ -148,7 +168,7 @@ class ListeningRooms:
             raise RoomError("Ses bulunamadı.")
         if not scores or set(scores) - set(SCORES) or any(isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 5 for value in scores.values()):
             raise RoomError("Puanlar 1 ile 5 arasında olmalı.")
-        clip.update(scores=scores, note=" ".join(str(note or "").split())[:500])
+        clip.update(scores={**(clip["scores"] or {}), **scores}, note=" ".join(str(note or "").split())[:500])
         self._write(room)
 
     @staticmethod
@@ -164,6 +184,7 @@ class ListeningRooms:
             })
         return rows
 
+    @_locked
     def close(self, room_id: str) -> dict[str, Any]:
         """Show the names. Not possible before every clip has a score, so the names cannot steer a score."""
         room = self._read(room_id)
@@ -175,6 +196,7 @@ class ListeningRooms:
         self._write(room)
         return self.view(room_id)
 
+    @_locked
     def decide(self, room_id: str, candidate_id: int | None, note: str = "") -> dict[str, Any]:
         """Store the choice (``None`` = none of them). Projects are not changed."""
         room = self._read(room_id)

@@ -21,6 +21,7 @@ from voxforge.engines.base import SynthesisRequest, TTSEngine
 from voxforge.generation import synthesize_text
 from voxforge.playground.adapter import WorkerEngineAdapter
 from voxforge.playground.service import DEFAULT_SEED
+from voxforge.playground.workers import EngineBusy
 from voxforge.quality.director import QualityDirector
 from voxforge.studio.project import HEARTBEAT_SECONDS, StudioProject, file_sha256
 
@@ -139,6 +140,9 @@ def process_job(
             final_path.unlink(missing_ok=True)  # sahipsiz deneme dosyasi; kayitli artefakt baska dosyada
             return "lost"
         return "done"
+    except EngineBusy:
+        project.requeue_job(job)  # satırda sorun yok; kuyruk ekran kartı boşalınca sürer
+        raise
     except Exception as exc:  # noqa: BLE001 - every engine error must become a failed job
         final_path.unlink(missing_ok=True)
         failed = project.finish_job(job, "failed", f"{type(exc).__name__}: {exc}")
@@ -209,6 +213,8 @@ class StudioWorker:
                 self.project, self.engine, stop_event=self.stop_event, quality=self.quality, chapter_id=self.chapter_id,
                 job_id=self.job_id,
             )
+        except EngineBusy as exc:
+            self.last_error = str(exc)
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"{type(exc).__name__}: {exc}"
 

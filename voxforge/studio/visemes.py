@@ -17,6 +17,7 @@ from typing import Any
 from voxforge.audio import acoustics
 from voxforge.audio.effects import read_mono, to_rate
 from voxforge.runs import write_json_atomic
+from voxforge.studio.lines import sheet_cell
 
 SCHEMA = "voxforge-visemes/1"
 VISEMES = ("sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "ih", "oh", "ou")
@@ -147,7 +148,7 @@ def export(folder: Path, items: list[dict[str, Any]]) -> list[Path]:
         writer.writerow(["line", "start_ms", "end_ms", "viseme", "phoneme", "word", "confidence", "method", "mock"])
         for item in items:
             for cue in item["track"]["cues"]:
-                writer.writerow([item["name"], cue["start_ms"], cue["end_ms"], cue["viseme"], cue["phoneme"], cue["word"], cue["confidence"], item["track"]["method"], item["track"]["mock"]])
+                writer.writerow([item["name"], cue["start_ms"], cue["end_ms"], cue["viseme"], cue["phoneme"], sheet_cell(cue["word"]), cue["confidence"], item["track"]["method"], item["track"]["mock"]])
     return [folder / "visemes.json", folder / "visemes.csv"]
 
 
