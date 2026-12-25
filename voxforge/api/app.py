@@ -32,7 +32,7 @@ from voxforge.processes import GpuBusy
 from voxforge.runs import RunRecordError
 from voxforge.studio import timeline
 from voxforge.studio.editor import MEDIA_PERMISSIONS
-from voxforge.studio.service import StudioError
+from voxforge.studio.service import StudioError, UpgradeNeeded
 from voxforge.text import LANGUAGES
 from voxforge.voices import is_design_key
 from voxforge.voices.characters import PERMISSIONS, STYLES
@@ -243,6 +243,12 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
                     "slug": slug, "name": name, "kind": project.kind, "engine": project.settings.engine_id, "language": project.settings.language, "total": info["total"],
                     "counts": info["counts"], "running": info["running"], "duration_s": info["duration_s"], "changed_at": (studio.project_dir(slug) / "project.sqlite").stat().st_mtime,
                 })
+            except UpgradeNeeded:
+                info = studio.upgrade_info(slug)
+                result.append({
+                    "slug": slug, "name": name, "kind": "upgrade", "upgrade": {key: value for key, value in info.items() if key != "folder"}, "total": 0, "counts": {}, "running": False,
+                    "duration_s": 0, "changed_at": (studio.project_dir(slug) / "project.sqlite").stat().st_mtime,
+                })
             except Exception as exc:  # noqa: BLE001 - bozuk bir proje listeyi gizlemez
                 result.append({"slug": slug, "name": name, "kind": "broken", "error": describe(exc), "total": 0, "counts": {}, "running": False, "duration_s": 0, "changed_at": 0})
         return sorted(result, key=lambda item: item["changed_at"], reverse=True)
@@ -262,6 +268,19 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
             slug = make(path)
         warnings = ["PDF düzeni metne çevrildi; sütun ve dipnot sırası karışabilir. Üretimden önce metni okuyun."] if path.suffix == ".pdf" else []
         return {"slug": slug, "warnings": warnings}
+
+    @app.get("/api/projects/{slug}/upgrade")
+    def upgrade_info(slug: str) -> dict:
+        return studio.upgrade_info(slug)
+
+    @app.post("/api/projects/{slug}/upgrade")
+    def upgrade(slug: str, body: dict = J) -> dict:
+        action = body.get("action")
+        if action == "upgrade":
+            return studio.upgrade(slug)
+        if action == "rollback":
+            return studio.roll_back(slug, int(body["version"]))
+        raise StudioError("Bilinmeyen işlem.")
 
     @app.post("/api/restore")
     def restore(name: str = Form(""), bundle: UploadFile = File(...)) -> dict:

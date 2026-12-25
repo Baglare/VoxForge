@@ -46,7 +46,7 @@ from voxforge.studio.design import DesignLibrary
 from voxforge.studio.project import ProjectSettings, StudioProject, file_sha256
 from voxforge.studio.queue import StudioWorker
 from voxforge.studio.timeline import edits
-from voxforge.studio.store import DB_FILENAME
+from voxforge.studio.store import DB_FILENAME, SCHEMA_VERSION, backups, stored_version
 from voxforge.text import LANGUAGES, LanguageError, LexiconEntry, validate_language
 from voxforge.text.dialogue import dialogue_hint, speaker_label
 
@@ -68,6 +68,10 @@ _TR_ASCII = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
 
 class StudioError(Exception):
     """User-facing error with a plain Turkish message."""
+
+
+class UpgradeNeeded(StudioError):
+    """The project is older than this VoxForge and the user has not agreed to migrate it yet."""
 
 
 def slugify(name: str) -> str:
@@ -126,6 +130,7 @@ class StudioService:
         self.engine_provider = engine_provider
         self.manager = manager
         self.quality = quality
+        self.confirm_upgrades = False  # masaüstü ve otomasyon: eski proje sorulmadan yükseltilmez
         self._projects: dict[str, StudioProject] = {}
         self._workers: dict[str, StudioWorker] = {}
         self._lock = threading.Lock()
@@ -174,8 +179,54 @@ class StudioService:
                 folder = self.project_dir(slug)
                 if not (folder / DB_FILENAME).is_file():
                     raise StudioError("Proje bulunamadı.")
+                if self.confirm_upgrades and 0 < stored_version(folder) < SCHEMA_VERSION:
+                    raise UpgradeNeeded("Bu proje eski bir VoxForge sürümünden. Açmadan önce yükseltme onayı gerekiyor.")
                 self._projects[slug] = StudioProject.open(folder)
             return self._projects[slug]
+
+    def upgrade_info(self, slug: str) -> dict[str, Any]:
+        """What an upgrade would do and where the way back is. Only reads."""
+        folder = self.project_dir(slug)
+        if not (folder / DB_FILENAME).is_file():
+            raise StudioError("Proje bulunamadı.")
+        try:
+            version = stored_version(folder)
+        except sqlite3.Error as exc:
+            raise StudioError(f"Proje veritabanı okunamadı: {exc}") from exc
+        return {
+            "slug": slug, "version": version, "target": SCHEMA_VERSION, "needed": 0 < version < SCHEMA_VERSION, "newer": version > SCHEMA_VERSION,
+            "folder": str(folder), "backup": f"{DB_FILENAME}.bak-v{version}", "database_bytes": (folder / DB_FILENAME).stat().st_size,
+            "backups": [{"version": number, "name": path.name, "bytes": path.stat().st_size, "made_at": path.stat().st_mtime} for number, path in backups(folder)],
+        }
+
+    def upgrade(self, slug: str) -> dict[str, Any]:
+        """The user agreed: copy the database next to itself, then migrate."""
+        folder = self.project_dir(slug)
+        if not self.upgrade_info(slug)["needed"]:
+            return self.upgrade_info(slug)
+        try:
+            with self._lock:
+                self._projects[slug] = StudioProject.open(folder)
+        except (OSError, sqlite3.Error, RuntimeError) as exc:
+            raise StudioError(f"Yükseltilemedi, proje eski hâlinde duruyor: {exc}") from exc
+        return self.upgrade_info(slug)
+
+    def roll_back(self, slug: str, version: int) -> dict[str, Any]:
+        """Return to the database from before an upgrade, for use with the older VoxForge."""
+        if self.is_running(slug):
+            raise StudioError("Önce üretimi durdurun.")
+        folder = self.project_dir(slug)
+        if version not in {number for number, _ in backups(folder)}:
+            raise StudioError("Bu sürümün yedeği yok.")
+        if stored_version(folder) <= version:
+            raise StudioError("Proje zaten bu sürümde.")
+        with self._lock:
+            store = self._projects.pop(slug, None)
+            try:
+                aside = (store or StudioProject.open(folder)).store.roll_back(version)
+            except (OSError, ValueError, sqlite3.Error, RuntimeError) as exc:
+                raise StudioError(f"Geri dönülemedi: {exc}") from exc
+        return {**self.upgrade_info(slug), "set_aside": aside.name}
 
     def create(
         self,

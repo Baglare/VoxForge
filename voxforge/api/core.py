@@ -111,6 +111,7 @@ class Core:
         self.manager = self.playground.manager
         self.registry = getattr(self.manager, "registry", None) or default_registry()
         self.studio = StudioService(root or studio_root(), manager=self.manager, quality=self.quality.director)
+        self.studio.confirm_upgrades = True
         self.game, self.editor = GameVoice(self.studio), Editor(self.studio)
         self.dub = Dubbing(self.editor)
         self.characters = CharacterLibrary(self.studio.root)

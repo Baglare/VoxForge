@@ -74,6 +74,9 @@ def _rewrite_paths(
         if version >= 11:
             for key, path, digest in db.execute("SELECT id, path, sha256 FROM media").fetchall():
                 db.execute("UPDATE media SET path = ?, origin_path = NULL WHERE id = ?", (asset(path, "media", digest), key))
+        if version >= 12:  # sürümlü paketler ve dış klasör bu bilgisayara aittir
+            db.execute("DELETE FROM build")
+            db.execute("UPDATE project SET export_dir = NULL")
         project = db.execute("SELECT settings_json, source_format FROM project WHERE id = 1").fetchone()
         if not project:
             raise ValueError("Yedekte Studio projesi bulunamadı.")
