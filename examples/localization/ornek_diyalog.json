@@ -1,0 +1,134 @@
+{
+ "schema": "voxforge-localization/1",
+ "source_language": "en",
+ "entries": [
+  {
+   "key": "Dock/Greeting",
+   "namespace": "Mission01",
+   "line_id": "m01_001",
+   "character_id": "pilot",
+   "context": "Night shift, first call. She has not slept.",
+   "emotion": "calm",
+   "texts": {
+    "en": {
+     "text": "The harbour is quiet tonight. Too quiet."
+    },
+    "tr": {
+     "text": "Liman bu gece sessiz. Fazla sessiz."
+    }
+   }
+  },
+  {
+   "key": "Dock/Order",
+   "namespace": "Mission01",
+   "line_id": "m01_002",
+   "character_id": "dispatcher",
+   "context": "Radio call from the switchboard.",
+   "emotion": "serious",
+   "texts": {
+    "en": {
+     "text": "Courier seven, pick up the red crate at 21:40."
+    },
+    "tr": {
+     "text": "Kurye yedi, kırmızı sandığı 21:40'ta al."
+    }
+   }
+  },
+  {
+   "key": "Dock/Refuse",
+   "namespace": "Mission01",
+   "line_id": "m01_003",
+   "character_id": "pilot",
+   "context": "She knows the crate is empty.",
+   "emotion": "irony",
+   "texts": {
+    "en": {
+     "text": "Of course. The empty red crate, right?"
+    },
+    "tr": {
+     "text": "Tabii. Şu boş kırmızı sandık, değil mi?"
+    }
+   }
+  },
+  {
+   "key": "Storm/Warning",
+   "namespace": "Mission01",
+   "line_id": "m01_004",
+   "character_id": "dispatcher",
+   "context": "Wind is rising.",
+   "emotion": "tension",
+   "texts": {
+    "en": {
+     "text": "Turn back now, the bridge is closing."
+    },
+    "tr": {
+     "text": "Hemen dön, köprü kapanıyor."
+    }
+   }
+  },
+  {
+   "key": "Storm/Answer",
+   "namespace": "Mission01",
+   "line_id": "m01_005",
+   "character_id": "pilot",
+   "context": "",
+   "emotion": "anger",
+   "texts": {
+    "en": {
+     "text": "I can still make it. Keep the light on!"
+    },
+    "tr": {
+     "text": "Hâlâ yetişebilirim. Işığı açık tut!"
+    }
+   }
+  },
+  {
+   "key": "Storm/Light",
+   "namespace": "Mission01",
+   "line_id": "m01_006",
+   "character_id": "keeper",
+   "context": "First line of the lighthouse keeper.",
+   "emotion": "fear",
+   "texts": {
+    "en": {
+     "text": "The lamp will hold for three more minutes."
+    },
+    "tr": {
+     "text": "Fener üç dakika daha dayanır."
+    }
+   }
+  },
+  {
+   "key": "End/Arrival",
+   "namespace": "Mission01",
+   "line_id": "m01_007",
+   "character_id": "keeper",
+   "context": "",
+   "emotion": "calm",
+   "texts": {
+    "en": {
+     "text": "You are the first one who came back."
+    },
+    "tr": {
+     "text": "Geri dönen ilk kişi sensin."
+    }
+   }
+  },
+  {
+   "key": "End/Close",
+   "namespace": "Mission01",
+   "line_id": "m01_008",
+   "character_id": "dispatcher",
+   "context": "Last line of the mission.",
+   "emotion": "neutral",
+   "texts": {
+    "en": {
+     "text": "Delivery confirmed. Get some sleep."
+    },
+    "tr": {
+     "text": "Teslimat tamam. Biraz uyu."
+    }
+   }
+  }
+ ]
+}

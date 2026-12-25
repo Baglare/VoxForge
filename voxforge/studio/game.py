@@ -118,10 +118,11 @@ class GameVoice:
         return self.service.start_segments(slug, failed) if failed else 0
 
     # ---- derived sound -----------------------------------------------------------------------
-    def derivative(self, slug: str, line: dict[str, Any]) -> dict[str, Any] | None:
-        """Processed copy for the line's preset (``None`` for clean); rebuilt only when needed."""
+    def derivative(self, slug: str, line: dict[str, Any], chain: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+        """Processed copy for the line's preset or ``chain`` (``None`` for clean); rebuilt only when needed."""
         project = self._project(slug)
-        chain = store.effect_presets(project)[line["device_preset"]]["chain"]
+        if chain is None:
+            chain = store.effect_presets(project)[line["device_preset"]]["chain"]
         if not chain:
             return None
         if line["state"] != "done":
@@ -240,10 +241,10 @@ class GameVoice:
             "quality_verdict": line["verdict"], "quality_scope": quality.get("scope"),
             "quality_codes": " ".join(sorted({finding["code"] for finding in quality.get("findings", [])})),
             "needs_review": line["needs_review"], "mock": spec_mock,
-            "license": "TEST/MOCK" if spec_mock else self._license(project.settings.engine_id),
+            "license": "TEST/MOCK" if spec_mock else self.license(project.settings.engine_id),
         }
 
-    def _license(self, engine_id: str) -> str:
+    def license(self, engine_id: str) -> str:
         from voxforge.models import ModelError, default_registry
 
         try:

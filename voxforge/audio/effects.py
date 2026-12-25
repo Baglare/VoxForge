@@ -72,16 +72,57 @@ def _spread(gains: Samples, length: int) -> Samples:
     return np.interp(np.arange(length), centres, gains)
 
 
-def _compress(x, rng, threshold_db, ratio, attack_ms, release_ms, makeup_db):
-    level = 10 * np.log10(_hops(x * x, np.mean) + 1e-12)
-    wanted = np.maximum(0.0, level - threshold_db) * (1 - 1 / ratio)
+def _ballistics(wanted: Samples, attack_ms: float, release_ms: float) -> Samples:
     attack, release = math.exp(-1 / attack_ms), math.exp(-1 / release_ms)
     state, smooth = 0.0, np.empty_like(wanted)
     for index, value in enumerate(wanted):  # 1 ms adım; dakikalık seste ~60 bin tur
         factor = attack if value > state else release
         state = factor * state + (1 - factor) * value
         smooth[index] = state
-    return x * 10 ** ((makeup_db - _spread(smooth, len(x))) / 20)
+    return smooth
+
+
+def compress_reduction(x: Samples, threshold_db: float, ratio: float, attack_ms: float, release_ms: float, **_: float) -> Samples:
+    """Gain reduction in dB for every millisecond."""
+    level = 10 * np.log10(_hops(x * x, np.mean) + 1e-12)
+    return _ballistics(np.maximum(0.0, level - threshold_db) * (1 - 1 / ratio), attack_ms, release_ms)
+
+
+def _compress(x, rng, threshold_db, ratio, attack_ms, release_ms, makeup_db):
+    return x * 10 ** ((makeup_db - _spread(compress_reduction(x, threshold_db, ratio, attack_ms, release_ms), len(x))) / 20)
+
+
+def deess_reduction(x: Samples, hz: float, threshold_db: float, max_db: float) -> tuple[Samples, Samples]:
+    """``(sibilant band, reduction in dB per ms)``: only what stands out against the whole signal is lowered."""
+    band = signal.sosfiltfilt(signal.butter(2, hz, "highpass", fs=RATE, output="sos"), x) if len(x) > 64 else np.zeros_like(x)
+    over = 10 * np.log10((_hops(band * band, np.mean) + 1e-12) / (_hops(x * x, np.mean) + 1e-9)) - threshold_db
+    return band, _ballistics(np.clip(over, 0.0, max_db), 2.0, 40.0)
+
+
+def _deess(x, rng, hz, threshold_db, max_db):
+    band, reduction = deess_reduction(x, hz, threshold_db, max_db)
+    return x - band * (1 - 10 ** (-_spread(reduction, len(x)) / 20))
+
+
+def _denoise(x, rng, amount, max_db):
+    """Lowers the steady background by at most ``max_db``; breaths and word ends stay audible."""
+    size = 2048
+    if len(x) < size * 4:
+        return x
+    _, _, spectrum = signal.stft(x, RATE, nperseg=size, noverlap=size * 3 // 4)
+    power = np.abs(spectrum) ** 2
+    noise = np.percentile(power, 10, axis=1, keepdims=True) * 2.0
+    gain = np.clip(1 - amount * noise / np.maximum(power, 1e-14), _db(-max_db), 1.0)
+    kernel = np.ones((3, 5)) / 15  # tek tek öten frekanslar ("müzikal gürültü") yumuşar
+    gain = signal.convolve2d(gain, kernel, mode="same", boundary="symm")
+    _, out = signal.istft(spectrum * gain, RATE, nperseg=size, noverlap=size * 3 // 4)
+    return np.pad(out, (0, max(0, len(x) - len(out))))[: len(x)]
+
+
+def _level(x, rng, lufs, amount, max_db):
+    """One gain for the whole line. ``amount`` below 1 keeps part of the quiet/loud difference between lines."""
+    measured = integrated_lufs(x, RATE)
+    return x if measured is None else x * _db(max(-max_db, min(max_db, (lufs - measured) * amount)))
 
 
 def _drive(x, rng, drive_db, mix):
@@ -141,6 +182,9 @@ OPS: dict[str, tuple[_Op, dict[str, tuple[float, float, float]]]] = {
     "reverb": (_reverb, {"seconds": (0.05, 6, 0.6), "wet_db": (-40, 0, -14), "predelay_ms": (0, 200, 12), "damping_hz": (300, 18000, 5000)}),
     "echo": (_echo, {"delay_ms": (20, 1000, 180), "level_db": (-40, -3, -12), "repeats": (1, 6, 2)}),
     "gain": (_gain, {"db": (-36, 24, 0)}),
+    "deess": (_deess, {"hz": (3000, 11000, 6000), "threshold_db": (-24, 0, -7), "max_db": (0, 12, 5)}),
+    "denoise": (_denoise, {"amount": (0, 2, 1), "max_db": (0, 24, 8)}),
+    "level": (_level, {"lufs": (-36, -10, -18), "amount": (0, 1, 1), "max_db": (0, 24, 12)}),
 }
 
 DEVICE_PRESETS: dict[str, dict[str, Any]] = {
@@ -210,13 +254,26 @@ def limit(x: Samples, ceiling_db: float = CEILING_DB) -> Samples:
     return out * min(1.0, ceiling / peak)
 
 
-def apply_chain(samples: Samples, chain: list[dict[str, Any]], seed: int) -> Samples:
+def apply_chain(samples: Samples, chain: list[dict[str, Any]], seed: int, trace: list[dict[str, Any]] | None = None) -> Samples:
+    """``trace`` receives what every step really did (levels and gain reduction), for the A/B screen."""
     x = np.asarray(samples, dtype=np.float64)
     rng = np.random.default_rng(seed)
     for step in validate_chain(chain):
         function, limits = OPS[step["op"]]
-        x = function(x, rng, **{name: step[name] for name in limits})
-    return limit(x)
+        values = {name: step[name] for name in limits}
+        out = function(x, rng, **values)
+        if trace is not None:
+            entry: dict[str, Any] = {"op": step["op"], "lufs_before": integrated_lufs(x, RATE), "lufs_after": integrated_lufs(out, RATE)}
+            curve = compress_reduction(x, **values) if step["op"] == "compress" else deess_reduction(x, **values)[1] if step["op"] == "deess" else None
+            if curve is not None and len(curve):
+                entry |= {"max_reduction_db": round(float(curve.max()), 2), "active_share": round(float(np.mean(curve > 0.5)), 3)}
+            trace.append(entry)
+        x = out
+    limited = limit(x)
+    if trace is not None:
+        before = true_peak_dbtp(x)
+        trace.append({"op": "limiter", "peak_before": before, "peak_after": true_peak_dbtp(limited), "max_reduction_db": round(max(0.0, (before if before is not None else CEILING_DB) - CEILING_DB), 2)})
+    return limited
 
 
 # ---- files -----------------------------------------------------------------------------------
@@ -272,9 +329,11 @@ def render_device(source: Path, target: Path, chain: list[dict[str, Any]], sourc
     samples, rate, _ = read_mono(source)
     clean = to_rate(samples, rate)
     digest = chain_hash(chain)
-    out = apply_chain(clean, chain, int(hashlib.sha256(f"{source_sha256}{digest}".encode()).hexdigest()[:8], 16))
+    trace: list[dict[str, Any]] = []
+    out = apply_chain(clean, chain, int(hashlib.sha256(f"{source_sha256}{digest}".encode()).hexdigest()[:8], 16), trace)
     write_pcm16(target, out)
     return {
+        "steps": trace, "lufs_source": integrated_lufs(clean, RATE), "true_peak_source": true_peak_dbtp(clean),
         "chain_hash": digest, "effects_version": EFFECTS_VERSION, "sample_rate": RATE, "source_sample_rate": rate,
         "duration_s": round(len(out) / RATE, 4), "tail_s": round((len(out) - len(clean)) / RATE, 4),
         "speech_kept": round(speech_kept(clean, out), 4), "lufs": integrated_lufs(out, RATE), "true_peak_dbtp": true_peak_dbtp(out),
