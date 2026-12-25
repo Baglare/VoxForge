@@ -30,6 +30,11 @@ export function useView<T = Dict>(path: string | null, live?: (view: T) => boole
     }
   }, [path]);
   useEffect(() => { setView(null); setError(""); void reload(); return () => { turn.current++; }; }, [reload]);
+  useEffect(() => { // komut satırı veya bir ajan projeyi değiştirmiş olabilir
+    const again = () => void reload();
+    addEventListener("hashchange", again); addEventListener("focus", again);
+    return () => { removeEventListener("hashchange", again); removeEventListener("focus", again); };
+  }, [reload]);
   const active = Boolean(view && live?.(view));
   useEffect(() => {
     if (!active) return;

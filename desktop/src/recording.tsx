@@ -26,9 +26,11 @@ function Microphone({ script, onDone, disabled, waiting }: { script: string; onD
     try {
       await window.voxforge?.microphone(true);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      close = () => stream.getTracks().forEach((track) => track.stop());
       await window.voxforge?.microphone(false); // izin yalnız bu açılış içindi
       const context = new AudioContext(), parts: Float32Array[] = [];
-      close = () => { stream.getTracks().forEach((track) => track.stop()); void context.close(); };
+      const mute = close;
+      close = () => { mute(); void context.close(); };
       if (gone.current) return close(); // izin beklenirken sayfadan çıkıldı
       await context.audioWorklet.addModule(new URL("recorder.js", document.baseURI).href);
       if (gone.current) return close();
