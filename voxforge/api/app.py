@@ -16,12 +16,14 @@ import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterator
 
 from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
 from voxforge.api.core import Core, Tasks, Tickets
+from voxforge.api.studio_routes import add_routes
 from voxforge.director import schema
 from voxforge.director.llm import OllamaModel, installed_models
 from voxforge.director.service import controls
@@ -197,15 +199,39 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
         disk = shutil.disk_usage(core.studio.root if core.studio.root.is_dir() else core.studio.root.parent)
         return {
             "version": VERSION, "languages": LANGUAGES, "engines": engines(), "default_engine": "voxcpm2",
-            "worker": core.manager.status(), "tasks": tasks.running(), "disk_free": disk.free, "settings": core.settings(),
+            "worker": core.manager.status(), "tasks": tasks.running(), "queues": queues(), "disk_free": disk.free, "settings": core.settings(),
             "presets": [{"key": key, "name": preset.name} for key, preset in core.playground.presets.all().items()],
             "permissions": {"media": MEDIA_PERMISSIONS, "voice": PERMISSIONS}, "styles": STYLES,
             "director": {"kinds": schema.KINDS, "emotions": schema.EMOTIONS, "deliveries": schema.DELIVERIES, "tempos": schema.TEMPOS, "narrator": schema.NARRATOR},
         }
 
+    def queues(everything: bool = False) -> list[dict[str, Any]]:
+        """Projects with work in the one production queue; ``everything`` adds paused and failed ones."""
+        result = []
+        for name, slug in studio.list_projects():
+            running = studio.is_running(slug)
+            if not running and not everything:
+                continue
+            try:
+                info, kind = studio.progress(slug), studio.open(slug).kind
+            except Exception:  # noqa: BLE001 - açılamayan proje proje listesinde açıklanır
+                continue
+            counts = info["counts"]
+            if running or counts.get("queued") or counts.get("failed"):
+                result.append({"slug": slug, "name": name, "kind": kind, "running": running, "counts": counts, "total": info["total"], "error": info.get("worker_error")})
+        return result
+
+    @app.get("/api/jobs")
+    def jobs() -> dict:
+        return {"tasks": tasks.recent(), "queues": queues(True), "exports": [{key: value for key, value in job.view().items() if key != "result"} for job in reversed(list(editor._jobs.values())[-6:])]}
+
     @app.get("/api/tasks/{task_id}")
     def task(task_id: str) -> dict:
         return tasks.view(task_id)
+
+    @app.post("/api/tasks/{task_id}/stop")
+    def task_stop(task_id: str) -> dict:
+        return tasks.stop(task_id)
 
     @app.post("/api/settings")
     def settings(change: dict = J) -> dict:
@@ -256,11 +282,11 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
     @app.post("/api/projects")
     def create_project(
         name: str = Form(""), text: str = Form(""), engine: str = Form("voxcpm2"), language: str = Form("tr"), voice: str = Form(""), preset: str = Form(""),
-        lexicon: str = Form(""), document: UploadFile | None = File(None),
+        lexicon: str = Form(""), segmentation: str = Form("classic"), document: UploadFile | None = File(None),
     ) -> dict:
         def make(path: Path | None) -> str:
             reference = reference_of(voice) if engine != "mock" else None
-            return studio.create(name, text, reference, preset_of(engine, preset), lexicon, engine_id=engine, document=path, language=language)
+            return studio.create(name, text, reference, preset_of(engine, preset), lexicon, engine_id=engine, document=path, language=language, segmentation=segmentation)
 
         if document is None:
             return {"slug": make(None), "warnings": []}
@@ -480,7 +506,7 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
         if action == "snap":
             return {"ms": editor.snap(slug, int(body["segment"]), int(body["ms"]))}
         if action == "preview":
-            result = editor.preview(slug, int(body["start_ms"]), int(body["end_ms"]), chapter_id=body.get("chapter"))
+            result = editor.preview(slug, int(body["start_ms"]), int(body["end_ms"]), chapter_id=body.get("chapter"), variant=str(body.get("variant") or "proposed"))
             return {**{key: value for key, value in result.items() if key != "path"}, "audio": tickets.issue(result["path"])}
         if action == "export":
             return editor.start_export(
@@ -699,6 +725,8 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
             core.registry.select_device(variant, str(body["device"]))
             return core.registry.check(variant)
         raise StudioError("Bilinmeyen işlem.")
+
+    add_routes(app, core, tickets, tasks, SimpleNamespace(received=received, ids=ids, file_result=file_result, reference_of=reference_of, preset_of=preset_of, engines=engines))
 
     # ---- page ------------------------------------------------------------------------------------
     @app.get("/api/{rest:path}")

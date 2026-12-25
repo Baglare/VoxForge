@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,9 @@ import numpy as np
 
 from voxforge.audio.effects import RATE, write_pcm16
 from voxforge.audio.loudness import integrated_lufs, true_peak_dbtp
+from voxforge.audio.mastering import MASTERS, chain_for
 from voxforge.studio import mixdown, timeline
-from voxforge.studio.game import DERIVED_DIRNAME
+from voxforge.studio.game import DERIVED_DIRNAME, render_cached
 from voxforge.studio.project import StudioProject, file_sha256
 from voxforge.studio.service import EXPORTS_DIRNAME, StudioError, StudioService, slugify
 
@@ -42,14 +44,29 @@ class Editor:
         except OSError as exc:
             raise StudioError(f"Dosya işlemi başarısız: {exc}") from exc
 
-    def compile(self, slug: str, *, chapter_id: int | None = None, allow_missing: bool = False) -> dict[str, Any]:
+    def compile(self, slug: str, *, chapter_id: int | None = None, allow_missing: bool = False, plain: bool = False) -> dict[str, Any]:
         project = self.service.open(slug)
         self.service._validate_chapter(project, chapter_id)
         engine_id = project.settings.engine_id
         return self._call(
             timeline.compile_clips, project, lambda item, following: self.service._pause_after(engine_id, item, following),
-            chapter_id=chapter_id, allow_missing=allow_missing, stretched=lambda item, tempo: self.stretch(slug, project, item, tempo),
+            chapter_id=chapter_id, allow_missing=allow_missing, plain=plain, stretched=lambda item, tempo: self.stretch(slug, project, item, tempo),
         )
+
+    def _mastered(self, slug: str, compiled: dict[str, Any], start: int = 0, end: int | None = None, *, on: bool = True) -> list[Any]:
+        """Voice clips in the window with the chosen finishing chain; the same files serve preview and export."""
+        project = self.service.open(slug)
+        choice = timeline.edits(project).get(timeline.MASTER_KEY) if on else None
+        if not choice:
+            return compiled["clips"]
+        chain, folder = chain_for(choice["master"], denoise=choice["denoise"]), self.service.project_dir(slug)
+        result = []
+        for clip in compiled["clips"]:
+            if not clip.media and clip.start + clip.length > start and (end is None or clip.start < end):
+                made = render_cached(project, folder, clip.path, clip.sha256, chain, clip.key)
+                clip = replace(clip, path=Path(made["path"]), sha256=made["sha256"])
+            result.append(clip)
+        return result
 
     # ---- view and edits ------------------------------------------------------------------------
     def view(self, slug: str, chapter_id: int | None = None) -> dict[str, Any]:
@@ -74,6 +91,7 @@ class Editor:
                 for clip in compiled["clips"]
             ],
             "media": [{key: item[key] for key in ("id", "name", "seconds", "permission")} for item in timeline.media_items(project)],
+            "master": state.get(timeline.MASTER_KEY), "masters": [{"key": key, "label": item["label"], "note": item["note"]} for key, item in MASTERS.items()],
             "history": timeline.history(project), "formats": mixdown.codecs(),
         }
 
@@ -186,14 +204,16 @@ class Editor:
             raise StudioError("Medya dosyası okunamadı.") from exc
 
     # ---- sound ---------------------------------------------------------------------------------
-    def preview(self, slug: str, start_ms: int, end_ms: int, *, chapter_id: int | None = None) -> dict[str, Any]:
-        """The exact samples the export will have in this window."""
+    def preview(self, slug: str, start_ms: int, end_ms: int, *, chapter_id: int | None = None, variant: str = "proposed") -> dict[str, Any]:
+        """The exact samples the export will have in this window. For A/B: ``current`` leaves mastering out, ``raw`` every edit."""
         if not 0 <= start_ms < end_ms or end_ms - start_ms > MAX_PREVIEW_MS:
             raise StudioError("Önizleme en fazla 2 dakikalık bir aralık olabilir.")
-        compiled = self.compile(slug, chapter_id=chapter_id, allow_missing=True)
+        if variant not in ("proposed", "current", "raw"):
+            raise StudioError("Bilinmeyen karşılaştırma.")
+        compiled = self.compile(slug, chapter_id=chapter_id, allow_missing=True, plain=variant == "raw")
         start, end = timeline.frames(start_ms), min(timeline.frames(end_ms), compiled["length"])
         report: dict[str, Any] = {}
-        blocks = list(mixdown.mix(compiled["clips"], compiled["length"], start=start, end=end, report=report))
+        blocks = list(mixdown.mix(self._mastered(slug, compiled, start, end, on=variant == "proposed"), compiled["length"], start=start, end=end, report=report))
         if not blocks:
             raise StudioError("Bu aralıkta ses yok.")
         audio = np.concatenate(blocks)
@@ -214,6 +234,7 @@ class Editor:
     ) -> dict[str, Any]:
         project = self.service.open(slug)
         compiled = self.compile(slug, chapter_id=chapter_id)
+        compiled = {**compiled, "clips": self._mastered(slug, compiled)}
         title = project.name if chapter_id is None else dict(project.chapters())[chapter_id]
         return self._call(
             mixdown.export, compiled, self.service.project_dir(slug) / EXPORTS_DIRNAME, "kitap" if chapter_id is None else f"bolum_{chapter_id:03d}",

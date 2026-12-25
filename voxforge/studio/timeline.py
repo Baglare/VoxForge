@@ -4,7 +4,7 @@ Takes are only read. Everything the user changes is a small JSON value under a k
 ``compile_clips`` turns project + edits into absolute clip positions at 48 kHz. Preview, export
 and subtitles all start from that same list, so they cannot disagree.
 
-Keys: ``mix:<segment>`` (gain, pause; shared with the older Studio editor), ``clip:<segment>``
+``master:all`` is the finishing chain of every voice clip. Keys: ``mix:<segment>`` (gain, pause; shared with the older Studio editor), ``clip:<segment>``
 (pan, fades, cuts, inserted silence), ``track:<voice>`` / ``track:media``, ``slot:<segment>``
 (dubbing time and tempo) and ``media:<name>`` (a placed copy of the user's own audio).
 """
@@ -23,11 +23,13 @@ from typing import Any, Callable, Iterable
 import numpy as np
 
 from voxforge.audio.effects import RATE, read_mono, to_rate
+from voxforge.audio.mastering import MASTERS
 from voxforge.runs import utc_now_iso
 from voxforge.studio.project import StudioProject, file_sha256
 
 NARRATOR_TRACK = "narrator"
 MEDIA_TRACK = "media"
+MASTER_KEY = "master:all"
 TEMPO_RANGE = (0.85, 1.15)
 PEAKS_PER_SECOND = 100
 _NUMBERS: dict[str, dict[str, tuple[float, float, float | None]]] = {
@@ -96,6 +98,10 @@ def _pairs(value: Any, name: str, *, minimum: int) -> list[list[int]]:
 
 def validate_edit(key: str, value: Any) -> dict[str, Any]:
     kind = key.partition(":")[0]
+    if key == MASTER_KEY and isinstance(value, dict):
+        if set(value) - {"master", "denoise"} or value.get("master") not in MASTERS or not isinstance(value.get("denoise", False), bool):
+            raise TimelineError("Mastering seçimi geçersiz.")
+        return {"master": value["master"], "denoise": value.get("denoise", False)}
     if not isinstance(value, dict) or kind not in _NUMBERS:
         raise TimelineError("Düzenleme geçersiz.")
     numbers, flags = _NUMBERS[kind], _FLAGS.get(kind, ())
@@ -166,6 +172,8 @@ def edit(project: StudioProject, changes: dict[str, dict[str, Any] | None], labe
 
 def _check_target(db: Any, key: str, value: dict[str, Any] | None) -> None:
     kind, _, target = key.partition(":")
+    if key == MASTER_KEY:
+        return
     if kind in ("mix", "clip", "slot"):
         table = "slot WHERE segment_id" if kind == "slot" else "segment WHERE id"
         if not target.isdigit() or not db.execute(f"SELECT 1 FROM {table} = ?", (int(target),)).fetchone():
@@ -299,11 +307,13 @@ def register_media(project: StudioProject, wav: Path, name: str, permission: str
 # ---- compile ---------------------------------------------------------------------------------------
 def compile_clips(
     project: StudioProject, pause_after: Callable[[dict[str, Any], dict[str, Any]], float], *, chapter_id: int | None = None,
-    allow_missing: bool = False, stretched: Callable[[dict[str, Any], float], tuple[Path, str]] | None = None,
+    allow_missing: bool = False, plain: bool = False, stretched: Callable[[dict[str, Any], float], tuple[Path, str]] | None = None,
 ) -> dict[str, Any]:
-    """``{"clips", "length", "missing", "outdated", "chapters", "tracks", "warnings"}`` in 48 kHz frames."""
-    state, voices, kind = edits(project), project.voices(), project.kind
+    """``{"clips", "length", "missing", "outdated", "chapters", "tracks", "warnings"}`` in 48 kHz frames. ``plain``: takes without edits."""
+    state, voices, kind = {} if plain else edits(project), project.voices(), project.kind
     segments = project.segments(chapter_id=chapter_id)
+    if plain:
+        segments = [{**item, "gain_db": 0.0} for item in segments]
     titles = dict(project.chapters())
     with project.store.connect() as db:
         slots = {row["segment_id"]: dict(row) for row in db.execute("SELECT * FROM slot")}

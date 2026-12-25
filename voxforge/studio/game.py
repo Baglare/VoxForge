@@ -34,6 +34,30 @@ MANIFEST_COLUMNS = (
 )
 
 
+def render_cached(project: StudioProject, folder: Path, source: Path, sha256: str, chain: list[dict[str, Any]], label: str) -> dict[str, Any]:
+    """Processed copy of a clean WAV, keyed by its hash and the chain; the clean file is only read."""
+    digest = chain_hash(chain)
+    with project.store.connect() as db:
+        row = db.execute("SELECT * FROM derivative WHERE source_sha256 = ? AND chain_hash = ?", (sha256, digest)).fetchone()
+    if row and Path(row["path"]).is_file() and file_sha256(Path(row["path"])) == row["sha256"]:
+        return {**json.loads(row["report_json"]), "path": row["path"], "sha256": row["sha256"], "reused": True}
+    if file_sha256(source) != sha256:
+        raise StudioError(f"{label}: temiz WAV diskte değişmiş; efekt uygulanmadı.")
+    target = folder / DERIVED_DIRNAME / f"{sha256[:16]}_{digest[:12]}.wav"
+    try:
+        report = render_device(source, target, chain, sha256)
+    except ValueError as exc:
+        raise StudioError(f"{label}: {exc}") from exc
+    checksum = file_sha256(target)
+    with project.store.transaction() as db:
+        db.execute(
+            "INSERT INTO derivative (source_sha256, chain_hash, path, sha256, report_json) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(source_sha256, chain_hash) DO UPDATE SET path = excluded.path, sha256 = excluded.sha256, report_json = excluded.report_json",
+            (sha256, digest, str(target), checksum, json.dumps(report)),
+        )
+    return {**report, "path": str(target), "sha256": checksum, "reused": False}
+
+
 class GameVoice:
     def __init__(self, service: StudioService) -> None:
         self.service = service
@@ -127,28 +151,7 @@ class GameVoice:
             return None
         if line["state"] != "done":
             raise StudioError(f"{line['line_id']}: önce temiz ses üretilmeli.")
-        master, digest = Path(line["audio_path"]), chain_hash(chain)
-        with project.store.connect() as db:
-            row = db.execute(
-                "SELECT * FROM derivative WHERE source_sha256 = ? AND chain_hash = ?", (line["audio_sha256"], digest),
-            ).fetchone()
-        if row and Path(row["path"]).is_file() and file_sha256(Path(row["path"])) == row["sha256"]:
-            return {**json.loads(row["report_json"]), "path": row["path"], "sha256": row["sha256"], "reused": True}
-        if file_sha256(master) != line["audio_sha256"]:
-            raise StudioError(f"{line['line_id']}: temiz WAV diskte değişmiş; efekt uygulanmadı.")
-        target = self.service.project_dir(slug) / DERIVED_DIRNAME / f"{line['audio_sha256'][:16]}_{digest[:12]}.wav"
-        try:
-            report = render_device(master, target, chain, line["audio_sha256"])
-        except ValueError as exc:
-            raise StudioError(f"{line['line_id']}: {exc}") from exc
-        checksum = file_sha256(target)
-        with project.store.transaction() as db:
-            db.execute(
-                "INSERT INTO derivative (source_sha256, chain_hash, path, sha256, report_json) VALUES (?, ?, ?, ?, ?)"
-                " ON CONFLICT(source_sha256, chain_hash) DO UPDATE SET path = excluded.path, sha256 = excluded.sha256, report_json = excluded.report_json",
-                (line["audio_sha256"], digest, str(target), checksum, json.dumps(report)),
-            )
-        return {**report, "path": str(target), "sha256": checksum, "reused": False}
+        return render_cached(project, self.service.project_dir(slug), Path(line["audio_path"]), line["audio_sha256"], chain, line["line_id"])
 
     # ---- export ------------------------------------------------------------------------------
     def export_table(self, slug: str, suffix: str = ".csv") -> Path:

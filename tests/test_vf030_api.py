@@ -82,7 +82,7 @@ class DesktopApiTests(unittest.TestCase):
 
     def test_opens_without_models_and_never_fakes_them(self) -> None:
         state = self.call("GET", "/api/state")
-        self.assertEqual(self.call("POST", "/api/settings", json={"scale": 150, "theme": "x", "path": "y"}), {"pro": False, "theme": "dark", "scale": 150})
+        self.assertEqual(self.call("POST", "/api/settings", json={"scale": 150, "theme": "x", "path": "y"}), {"pro": False, "theme": "dark", "scale": 150, "language": "tr", "guide_seen": False})
         self.assertEqual(self.call("GET", "/api/state")["settings"]["scale"], 150)
         self.assertIn(state["worker"]["engine"], (None, "mock"))  # açılış gerçek model yüklemez
         engines = {item["id"]: item for item in state["engines"]}
