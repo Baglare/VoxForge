@@ -61,6 +61,6 @@ Tek bir metrik yetmez ve seçim hiçbir zaman kendiliğinden değişmez. Başka 
 
 - Yerel VoxCPM2 `32279eff`, XTTS-v2 ve Chatterbox V3 dosyaları resmî özetlerle doğrulandı.
 - VoxCPM2 `7936080b`, `32279eff` ile README dışında bayt bayt aynı. İndirme gerekmez.
-- GGUF, MOSS-Nano ve Freya adaptörleri resmî kaynak koda göre yazıldı, **gerçek ağırlıkla çalıştırılmadı**.
+- MOSS-Nano ONNX ve Freya gerçek ağırlıkla üçer Türkçe cümle üretti. GGUF ve MOSS-Nano PyTorch adaptörleri resmî kaynak koda göre yazıldı, **gerçek ağırlıkla çalıştırılmadı**.
 - `voxcpm2-cli` Windows'ta metni komut satırından okur. UTF-8 kod sayfası gömülmezse Türkçe harfler bozulur; kayıt
   bu yüzden `runtime/utf8-codepage.manifest` ile derlenmemiş programı reddeder.

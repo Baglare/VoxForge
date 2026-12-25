@@ -27,7 +27,7 @@ XTTS-v2 ve Chatterbox V3 karşılaştırma için korunur. Her aşama ayrı PR'd�
 | Paket | Modelsiz | Gerçek model | İnsan dinleme |
 |---|---|---|---|
 | VF-025 Dil duyarlı kalite denetimi | OFFLINE_PASS | NOT_RUN | NOT_RUN |
-| VF-026 Çevrimdışı model yönetimi | OFFLINE_PASS | Kurulu modeller READY_FOR_MODEL_TEST, yeni adaylar WAITING_MODEL | NOT_RUN |
+| VF-026 Çevrimdışı model yönetimi | OFFLINE_PASS | MOSS-Nano ONNX ve Freya üçer cümle üretti; GGUF WAITING_MODEL | NOT_RUN |
 | VF-027 Game Voice Studio | OFFLINE_PASS | NOT_RUN | NOT_RUN |
 | VF-028 AI Director | OFFLINE_PASS (kurallar) | Yerel dil modeli NOT_RUN | NOT_RUN |
 | VF-029 Editör, kitap, dublaj | OFFLINE_PASS (gerçek FFmpeg) | Dublajda gerçek ASR NOT_RUN | NOT_RUN |

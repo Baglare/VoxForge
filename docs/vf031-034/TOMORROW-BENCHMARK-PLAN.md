@@ -12,9 +12,23 @@ Bu gece yalnız altyapı hazırlandı. Aşağıdaki seslerin **hiçbiri üretilm
 
 | Kayıt | Nerede |
 |---|---|
-| Cümleler, tohum, süre, RTF, VRAM, CER, WER, benzerlik, WAV özeti | `outputs/benchmarks/<tarih>/benchmark.json` ve `benchmark.md` |
+| Cümleler, tohum, süre, RTF, VRAM, CER, WER, benzerlik, WAV özeti | `outputs/models/benchmarks/<tarih>/benchmark.json` ve `benchmark.md` |
 | Dinleme odası: ayarlar, tohumlar, özetler, puanlar, adlar | `studio_projects/.listening/<oda>/room.json`, puanlama bitince **Dökümü al** ile de açılır |
 | Projedeki seslerin üretim bilgisi | Sürüm klasöründeki `manifest.json` |
+
+## İlk kısa deneme (25 Aralık 2026, dinlenmedi)
+
+Üç Türkçe cümle, tohum 1234. Klonlayan iki model için referans, Freya'nın ürettiği yapay sestir; kişisel kayıt kullanılmadı. Üç cümle karar için yetmez.
+
+| Motor | Metin hatası (CER): kısa / uzun / sayılı | Ses benzerliği | VRAM tepe |
+|---|---|---|---|
+| VoxCPM2 | 0,15 / 0 / 0,11 | 0,77 | 5,7 GB |
+| MOSS-Nano ONNX (işlemci) | 0 / 0 / 0,29 | 0,68 | yok |
+| FreyaTTS-small (tek sabit ses) | 0,15 / 0,19 / 0,54 | klonlamaz | 1,5 GB |
+
+- Whisper sayıları rakamla yazabildiği için sayılı cümlenin hatası olduğundan yüksek çıkabilir. Freya'da ise ifade tekrarı duyuldu ("sokak lambalarını ve sokak lambaları").
+- **Hız bu koşudan okunmaz.** Oyun, Blender ve canlı duvar kâğıdı açıktı; VoxCPM2 RTF 5,7 çıktı, boş kartta 1,2–1,5'tir. Aynı koşuda MOSS 2,8; ayrı koşuda Freya 0,39.
+- Kayıtlar: `outputs/models/benchmarks/20261225-170602` ve `20261225-171242`.
 
 ## Paket 1: Yeni modelin kabulü ve ortak cümleler
 

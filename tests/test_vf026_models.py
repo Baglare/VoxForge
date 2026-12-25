@@ -21,6 +21,7 @@ from test_studio_takes import write_wav  # noqa: E402
 from voxforge.benchmark import local_models as bench  # noqa: E402
 from voxforge.studio.project import file_sha256  # noqa: E402
 from voxforge.models import ModelError, ModelRegistry, validate_manifest  # noqa: E402
+from voxforge.models.__main__ import main as models_main  # noqa: E402
 from voxforge.playground.adapter import WorkerEngineAdapter, worker_engine_spec  # noqa: E402
 from voxforge.playground.workers import EngineManager, WorkerError, worker_env  # noqa: E402
 from voxforge.processes import GpuBusy, GpuLease  # noqa: E402
@@ -249,6 +250,18 @@ class BenchmarkTests(RegistryFixture):
         self.assertEqual((run["lines"][0]["similarity"], run["summary"]["mean_similarity"]), (0.71, 0.71))
         self.assertEqual(run["lines"][0]["sha256"], file_sha256(self.root / "out" / run["lines"][0]["wav"]))
         self.assertIn("Ses benzerliği", (self.root / "out" / "benchmark.md").read_text(encoding="utf-8"))
+
+    def test_benchmark_command_with_text_check_prints_its_table_and_closes_whisper(self) -> None:
+        out = self.root / "out"
+
+        def fake_run(variants, reference, folder, **kwargs) -> None:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "benchmark.md").write_text("TABLO", encoding="utf-8")
+
+        with patch.object(bench, "run_benchmark", fake_run), patch("voxforge.quality.asr.AsrClient.close") as closed, patch("builtins.print") as printed:
+            self.assertEqual(models_main(["benchmark", "--variants", "mock", "--asr", "--out", str(out)]), 0)
+        closed.assert_called_once()
+        printed.assert_called_with("TABLO")
 
     def test_adapter_uses_the_registry_device(self) -> None:
         variant = self.declare()

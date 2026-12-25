@@ -79,16 +79,16 @@ def main(argv: list[str] | None = None) -> int:
 
             out = args.out or default_output(REPO_ROOT / "outputs" / "models")
             manager = EngineManager(out / "logs")
-            quality = QualityDirector(AsrClient(out / "logs")) if args.asr else None
+            asr = AsrClient(out / "logs") if args.asr else None
             try:
                 run_benchmark(
                     [v.strip() for v in args.variants.split(",") if v.strip()], args.reference, out, manager=manager, registry=registry,
-                    quality=quality, lines=PILOT_LINES[: args.lines or None], progress=print,
+                    quality=QualityDirector(asr) if asr else None, lines=PILOT_LINES[: args.lines or None], progress=print,
                 )
             finally:
                 manager.close()
-                if quality:
-                    quality.close()
+                if asr:
+                    asr.close()
             print((out / "benchmark.md").read_text(encoding="utf-8"))
     except ModelError as exc:
         print(f"Hata: {exc}", file=sys.stderr)

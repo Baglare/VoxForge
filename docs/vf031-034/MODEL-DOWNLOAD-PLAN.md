@@ -1,6 +1,8 @@
 # Model indirme planı
 
-İki gece turunda da hiçbir model indirilmedi. Komutlar çalıştırılmadı; siz çalıştıracaksınız. 25 Aralık 2026'da C: sürücüsünde 94 GB boş alan vardı.
+**Güncelleme, 25 Aralık 2026 akşamı:** Kullanıcının isteğiyle MOSS-TTS-Nano ONNX ve FreyaTTS-small bu plandaki sürümlerden indirildi, özetleri tuttu ve ikisi de gerçek ses üretti. Aşağıda onların bölümünde yazan WAITING_MODEL indirmeden önceki durumdur. GGUF ve MOSS-Nano PyTorch indirilmedi. İlk ölçümler: [TOMORROW-BENCHMARK-PLAN.md](TOMORROW-BENCHMARK-PLAN.md).
+
+İki gece turunda hiçbir model indirilmemişti. 25 Aralık 2026'da C: sürücüsünde 94 GB boş alan vardı.
 
 Plandaki sürümler ve dosya adları `voxforge/models/manifests.json` ile karşılaştırıldı: eksik veya farklı olan yok. Adreslerin bugün hâlâ açık olduğu ağ kapalı olduğu için denetlenmedi.
 

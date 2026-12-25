@@ -6,7 +6,8 @@ Tarih: 2026-12-25. Hiçbiri bu turdaki modelsiz işi durdurmadı.
 
 | Konu | Durum | Neden | Devam adımı |
 |---|---|---|---|
-| MOSS-Nano ONNX, FreyaTTS, MOSS-Nano PyTorch | WAITING_MODEL | Dosyaları siz indireceksiniz | [MODEL-DOWNLOAD-PLAN.md](MODEL-DOWNLOAD-PLAN.md) |
+| MOSS-Nano ONNX, FreyaTTS | Kurulu, ses üretti (25 Aralık akşamı) | Dinleme ve boş kartta hız ölçümü yok | [TOMORROW-BENCHMARK-PLAN.md](TOMORROW-BENCHMARK-PLAN.md) |
+| MOSS-Nano PyTorch | WAITING_MODEL | ONNX sürümü kurulu; yalnız sonucu ilginç çıkarsa | [MODEL-DOWNLOAD-PLAN.md](MODEL-DOWNLOAD-PLAN.md) |
 | VoxCPM2 GGUF Q8 / F16 | WAITING_MODEL + WAITING_RUNTIME | Dosyalar ve derlenmiş `voxcpm2-cli` yok. Ekran kartı sürümü için NVIDIA CUDA Toolkit da gerekir | Aynı planın "CUDA Toolkit kime gerekli" bölümü |
 | MCP sunucusu | WAITING_RUNTIME | `mcp` Python paketi hiçbir ortamda yok. Kod ve sözleşme testleri hazır, gerçek istemciyle denenmedi | [OTOMASYON.md](../OTOMASYON.md): paketi kurun, `--check`, sonra istemcinize ekleyin |
 | Gerçek dudak eşleme | WAITING_MODEL | Yerel fonem hizalayıcı yok (`espeak-ng` ve hizalama modeli bulunamadı). Şimdiki zamanlama kelime düzeyinde tahmindir | Bir hizalayıcı seçilince `voxforge/studio/visemes.py` içindeki `aligned` yöntemi bağlanır |
