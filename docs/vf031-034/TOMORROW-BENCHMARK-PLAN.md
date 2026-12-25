@@ -30,6 +30,20 @@ Bu gece yalnız altyapı hazırlandı. Aşağıdaki seslerin **hiçbiri üretilm
 - **Hız bu koşudan okunmaz.** Oyun, Blender ve canlı duvar kâğıdı açıktı; VoxCPM2 RTF 5,7 çıktı, boş kartta 1,2–1,5'tir. Aynı koşuda MOSS 2,8; ayrı koşuda Freya 0,39.
 - Kayıtlar: `outputs/models/benchmarks/20261225-170602` ve `20261225-171242`.
 
+## Paket 1 sonucu (25 Aralık 2026, dinlenmedi)
+
+12 cümle, tohum 1234, referans kullanıcının onayıyla kendi `baglare` profili (32 sn). Klasör: `outputs/models/benchmarks/20261225-173729`.
+
+| Motor | CER, 7 Türkçe | CER, 5 İngilizce | Ses benzerliği (12 cümle) |
+|---|---|---|---|
+| VoxCPM2 | 0,03 | 0,02 | 0,63 |
+| MOSS-Nano ONNX | 0,53 | 0,02 | 0,51 |
+
+- VoxCPM2'nin sayılı cümlelerdeki hatası yalnız Whisper'ın rakam yazmasıdır. Kalan iki fark: "Iğdır'dan" yerine "İdridan", "Işığın" yerine "İşin" duyuldu.
+- MOSS bu sesle Türkçe metni bozuyor, sayılı cümlede konu dışı söz üretti. İngilizce metin doğru. Referans 9,2 saniyeye kısaltılınca da düzelmedi (`20261225-183444`; beş satırın ikisinde metin ölçülemedi).
+- Ara karar: MOSS Türkçe için aday değil. Varsayılan VoxCPM2.
+- Hız geçersiz: oyun ve Blender açıktı.
+
 ## Paket 1: Yeni modelin kabulü ve ortak cümleler
 
 Önce [MODEL-DOWNLOAD-PLAN.md](MODEL-DOWNLOAD-PLAN.md) içindeki bir modeli kurun. Ortak metin 12 cümledir: 7 Türkçe, 5 İngilizce; kısa, uzun, sayı, özel isim, duygu ve anlatım. İngilizce de istediğiniz için `--lines` yazmayın; `--lines 3` yalnız ilk üç Türkçe cümleyi alır.
