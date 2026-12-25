@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { api, task, type Dict } from "./api";
 import { ProjectRow, NoProjects } from "./home";
-import { Check, Field, go, Head, LanguageSelect, Loading, pairs, PickBar, Problem, Select, Strip, useAction, useApp, useView } from "./ui";
+import { Check, Field, Head, LanguageSelect, Loading, pairs, PickBar, Problem, Select, Strip, useAction, useApp, useView } from "./ui";
 
 export function ProjectPicker({ page, title, text }: { page: string; title: string; text: string }) {
   const projects = useView<Dict[]>("projects");
   return (
     <><Head title={title} text={text} />
-      {projects.error ? <Problem text={projects.error} retry={projects.reload} /> : !projects.view ? <Loading /> : projects.view.length ? projects.view.map((item) => <div key={item.slug} onClickCapture={(e) => { if (item.kind !== "broken") { e.preventDefault(); go(`${page}/${encodeURIComponent(item.slug)}`); } }}><ProjectRow item={item} /></div>)
+      {projects.error ? <Problem text={projects.error} retry={projects.reload} /> : !projects.view ? <Loading /> : projects.view.length ? projects.view.map((item) => <ProjectRow key={item.slug} item={item} to={page} />)
         : <NoProjects>Önce bir kitap veya oyun projesi açın. <a className="btn" href="#/kitap">Kitap ve dublaj</a></NoProjects>}</>
   );
 }
@@ -19,7 +19,7 @@ export function DirectorPage({ path }: { path: string[] }) {
 }
 
 function Plan({ slug }: { slug: string }) {
-  const { state } = useApp(), { view, error, reload } = useView(`director/${slug}`), { busy, run } = useAction();
+  const { state } = useApp(), project = useView(`plan/${slug}`), { view, error, reload } = useView(`director/${slug}`), { busy, run } = useAction();
   const [picked, setPicked] = useState<Set<number>>(new Set()), [open, setOpen] = useState(0), [only, setOnly] = useState("all"), [model, setModel] = useState(""), [style, setStyle] = useState(false), [skipped, setSkipped] = useState<Dict | null>(null);
   if (error && !view) return <Problem text={error} retry={reload} />;
   if (!view) return <Loading />;
@@ -29,7 +29,8 @@ function Plan({ slug }: { slug: string }) {
   const experimental = view.controls.emotion === "experimental", empty = view.lines.every((line: Dict) => !line.entry);
   return (
     <>
-      <Head title="Yönetmen" text="Öneriler metni değiştirmez. Onay, konuşanı, dili ve duraklamayı uygular; duygu bu motorda not olarak kalabilir.">
+      <Head title={project.view ? `${project.view.name}: Yönetmen` : "Yönetmen"} text="Öneriler metni değiştirmez. Onay, konuşanı, dili ve duraklamayı uygular; duygu bu motorda not olarak kalabilir.">
+        {project.view && <a className="btn" href={`#/${project.view.kind === "game" ? "oyun" : "kitap"}/${encodeURIComponent(slug)}/karakter`}>Projeye dön</a>}
         <button type="button" className="btn" disabled={busy || !view.history.undo} title={view.history.undo ?? ""} onClick={() => act({ action: "undo" }, "Geri alındı")}>Geri al</button>
         <button type="button" className="btn" disabled={busy || !view.history.redo} title={view.history.redo ?? ""} onClick={() => act({ action: "redo" }, "Yinelendi")}>Yinele</button>
         <button type="button" className="btn main" disabled={busy} onClick={() => act({ action: "analyse" }, "Öneriler hazır")}>Metni incele</button>
@@ -49,7 +50,7 @@ function Plan({ slug }: { slug: string }) {
       {lines.map((line) => {
         const entry = line.entry, tone = line.status ? STATUS[line.status]! : null;
         return (
-          <Strip key={line.segment_id} ticket={line.audio} text={line.source_text} who={entry ? entry.speaker ?? "Konuşan belirsiz" : "Öneri yok"} color={entry?.speaker ? `var(--v${speakers.indexOf(entry.speaker) % 8})` : "var(--line)"} open={open === line.segment_id} picked={picked.has(line.segment_id)} lang={line.language}
+          <Strip key={line.segment_id} ticket={line.audio} text={line.source_text} who={entry ? entry.speaker ?? "Konuşan belirsiz" : "Öneri yok"} color={entry?.speaker ? `var(--v${speakers.indexOf(entry.speaker) % 8})` : "var(--muted)"} open={open === line.segment_id} picked={picked.has(line.segment_id)} lang={line.language}
             onPick={(on) => setPicked((old) => { const next = new Set(old); if (on) next.add(line.segment_id); else next.delete(line.segment_id); return next; })}
             info={entry && <><span>{state.director.kinds[entry.kind]}</span>{entry.emotion && <span>{state.director.emotions[entry.emotion]}</span>}{entry.delivery !== "normal" && <span>{state.director.deliveries[entry.delivery]}</span>}{entry.confidence < 0.7 && line.status === "suggested" && <span className="warn">Emin değil</span>}{line.outdated && <span className="bad">Metin öneriden sonra değişti</span>}</>}
             side={<>{tone && <span className={tone[1]}>{tone[0]}</span>}<button type="button" className="btn quiet" aria-expanded={open === line.segment_id} onClick={() => setOpen(open === line.segment_id ? 0 : line.segment_id)}>Düzenle</button></>}>

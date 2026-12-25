@@ -1,4 +1,4 @@
-import { api, clock, type Dict } from "./api";
+import { api, type Dict } from "./api";
 import type { Notice } from "./main";
 import { Loading, Meter, Problem, useAction, useApp, useView } from "./ui";
 
@@ -36,7 +36,7 @@ export function Jobs({ notices, close }: { notices: Notice[]; close(): void }) {
         {view.exports.filter((x: Dict) => x.state === "running").map((x: Dict) => <article key={x.id} className="job"><div className="row"><b className="grow">Dışa aktarma</b><button type="button" className="btn" onClick={() => run(async () => { await api(`exports/${x.id}/cancel`, {}); await reload(); }, "Dışa aktarma iptal edildi")}>Durdur</button></div><progress value={x.progress} max={1} aria-label="Dışa aktarma" /></article>)}
         {!view.queues.length && !live.length && <p>Şu an çalışan iş yok.{state.worker.engine ? "" : " Bellekte model de yok."}</p>}
         {ended.length > 0 && <><h3>Bitenler</h3>{ended.map((x: Dict) => <div key={x.id} className="done-job"><span className={x.state === "failed" ? "bad" : x.state === "cancelled" ? "warn" : "good"}>{x.state === "failed" ? "Olmadı" : x.state === "cancelled" ? "Durduruldu" : "Bitti"}</span><span>{x.label}{x.error && <span className="bad">: {x.error}</span>}{link(x) && <> <a href={link(x)!}>Aç</a></>}</span><span className="muted">{ago(x.at)}</span></div>)}</>}
-        {notices.length > 0 && <><h3>Bildirimler</h3>{notices.map((n) => <div key={n.id} className="done-job"><span className={n.bad ? "bad" : "muted"}>{clock((Date.now() - n.at) / 1000)}</span><span>{n.text}</span></div>)}</>}
+        {notices.length > 0 && <><h3>Bildirimler</h3>{notices.map((n) => <div key={n.id} className="done-job"><span className={n.bad ? "bad" : "muted"}>{ago(n.at / 1000)}</span><span>{n.text}</span></div>)}</>}
       </div>}
     </aside>
   );

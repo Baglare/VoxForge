@@ -151,7 +151,7 @@ class RegistryTests(RegistryFixture):
         self.assertTrue(service.open(slug).settings.model_id.endswith("#freya-small/cuda"))
         with self.assertRaisesRegex(StudioError, "tek sesli"):
             service.add_voice(slug, "Ela", reference)
-        with self.assertRaisesRegex(WorkerError, "bekleniyor"):  # sessizce başka modele geçmez
+        with self.assertRaisesRegex(WorkerError, "Eksik model"):  # sessizce başka modele geçmez
             manager.synthesize("freya-small", {"chunks": ["Merhaba."]}, "cuda")
         self.assertFalse(manager.gpu.held)
 

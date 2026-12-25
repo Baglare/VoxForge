@@ -254,7 +254,7 @@ export function Meter({ counts, total }: { counts: Dict; total: number }) {
 }
 
 /** Engine choices; what is not installed stays visible but cannot be picked. */
-export function EngineSelect({ value, onChange, label = "Ses motoru" }: { value: string; onChange(value: string): void; label?: string }) {
+export function EngineSelect({ value, onChange, label = "Model" }: { value: string; onChange(value: string): void; label?: string }) {
   const { state } = useApp();
   const known = state.engines as Dict[], current = known.find((item) => item.id === value);
   return (

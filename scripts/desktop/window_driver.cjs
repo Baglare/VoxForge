@@ -67,6 +67,7 @@ async function main() {
     await page.shot("hata").catch(() => undefined);
     code = 1;
   }
+  process.exitCode = code; // kapanan pencere yanıt vermeyebilir; sonuç yine de kaybolmaz
   await send("Browser.close").catch(() => undefined);
   process.exit(code);
 }

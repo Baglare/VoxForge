@@ -332,7 +332,8 @@ class StudioService:
             self.root.mkdir(parents=True, exist_ok=True)
             restore_project(bundle, self.project_dir(slug), name.strip())
         except (OSError, ValueError, sqlite3.Error, BadZipFile, RuntimeError, TypeError, AttributeError) as exc:
-            raise StudioError(f"Yedek geri yüklenemedi: {exc}") from exc
+            why = "seçtiğiniz dosya bir VoxForge yedeği (ZIP) değil." if isinstance(exc, BadZipFile) else exc
+            raise StudioError(f"Yedek geri yüklenemedi: {why}") from exc
         return slug
 
     # ---- segments ----------------------------------------------------

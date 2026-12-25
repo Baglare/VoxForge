@@ -13,10 +13,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
 
+from tests.test_vf033_quality import RATE, voice
 from voxforge.api.app import create_app
 from voxforge.api.core import Core
+from voxforge.audio.effects import write_pcm16
 from voxforge.playground.service import PlaygroundService
 from voxforge.playground.workers import EngineManager
 
@@ -154,9 +157,9 @@ class DesktopApiTests(unittest.TestCase):
 
     def test_process_stops_with_its_window(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            env = {**os.environ, "VOXFORGE_API_TOKEN": TOKEN, "VOXFORGE_STUDIO_ROOT": folder}
+            env = {**os.environ, "VOXFORGE_API_TOKEN": TOKEN}
             process = subprocess.Popen(
-                [sys.executable, "-m", "voxforge.api", "--parent"], cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                [sys.executable, "-m", "voxforge.api", "--parent", "--data", folder], cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             try:
                 port = json.loads(process.stdout.readline())["port"]
@@ -167,6 +170,12 @@ class DesktopApiTests(unittest.TestCase):
                         break
                     except urllib.error.URLError:
                         time.sleep(0.1)
+                # ffmpeg pencerenin borusunu devralırsa kilitlenir; ses ekleme bu yüzden süreç üzerinden sınanır
+                wav = Path(folder) / "referans.wav"
+                write_pcm16(wav, voice(18), RATE)
+                form = httpx.post(f"http://127.0.0.1:{port}/api/voices", headers={"X-VoxForge-Token": TOKEN}, data={"name": "Deneme", "permission": "true"}, files={"audio": ("a.wav", wav.read_bytes())}, timeout=25)
+                self.assertEqual(form.json(), {"key": "deneme"})
+                self.assertTrue((Path(folder) / "profiles" / "deneme" / "profile.json").is_file())
                 process.stdin.close()
                 self.assertEqual(process.wait(30), 0)
             finally:

@@ -107,7 +107,7 @@ export function ReviewStep({ base, slug, onChange }: { base: string; slug: strin
               <section key={key} style={{ "--hue": hue(names, who.character) } as CSSProperties}>
                 <h3>{title}{by === "character" && <span className="muted"> {state.languages[who.language] ?? who.language}</span>}<span className="muted"> {items.length} satır</span></h3>
                 <Lazy items={items} size={120} height={14} render={(item) => (
-                  <button key={item.id} type="button" data-line={item.id} className={`brick ${TONES[item.state]![0]}`} style={{ "--w": Math.min(24, Math.max(2.2, item.weight * 2.6)) } as CSSProperties} aria-pressed={picked === item.id} tabIndex={item.id === (picked || first) ? 0 : -1}
+                  <button key={item.id} type="button" data-line={item.id} className={`brick ${TONES[item.state]![0]}`} style={{ "--w": Math.min(26, 2.9 + item.text.length * 0.44) } as CSSProperties} aria-pressed={picked === item.id} tabIndex={item.id === (picked || first) ? 0 : -1}
                     aria-label={`${item.name}, ${view.states[item.state]}: ${item.text}`} title={`${view.states[item.state]}: ${item.text}`} onClick={() => setPicked(item.id)}><Mark state={item.state} /><span lang={item.language}>{item.text}</span></button>)} />
               </section>
             );
@@ -116,7 +116,7 @@ export function ReviewStep({ base, slug, onChange }: { base: string; slug: strin
         {view.running && <p className="warn">Üretim sürüyor; harita kendiliğinden yenilenir.</p>}
       </section>
       <aside className="panel stack sticky" aria-live="polite">
-        {!line ? <><h2>Bir satır seçin</h2><p className="muted">Her tuğla bir satırdır, eni sesin süresini gösterir. Renk ve simge durumunu söyler. Ok tuşlarıyla gezebilirsiniz.</p></> : <>
+        {!line ? <><h2>Bir satır seçin</h2><p className="muted">Her tuğla bir satırdır, eni metnin uzunluğudur. Renk ve simge durumunu söyler. Ok tuşlarıyla gezebilirsiniz.</p></> : <>
           <div className="row"><PlayButton ticket={line.audio} text={line.text} who={line.character} /><div className="grow"><b>{line.character}</b><p className="muted">{line.name}, {state.languages[line.language]}, {seconds(line.duration_s, "süre yok")}</p></div></div>
           <p className="spoken" lang={line.language}>{line.text}</p>
           {line.audio && <Wave fit solid ticket={line.audio} text={line.text} who={line.character} />}
@@ -149,7 +149,7 @@ function Takes({ slug, line, reload }: { slug: string; line: Dict; reload(): Pro
         <div key={take.id} className="take">
           <PlayButton ticket={take.audio} text={line.text} who={`Kayıt ${i + 1}`} />
           <div><b>Kayıt {i + 1}</b> {take.id === view.active && <span className="good">Kullanılan</span>} {take.id === pick.take && <span className="info">Önerilen</span>}
-            {take.score.layers.filter((layer: Dict) => layer.points > 0).map((layer: Dict) => <p key={layer.key} className="muted">{layer.label}: {layer.reasons.map((r: Dict) => r.text).filter(Boolean).join(", ") || "bulgu var"}</p>)}
+            {take.score.layers.filter((layer: Dict) => layer.points > 0).map((layer: Dict) => <p key={layer.key} className="muted">{layer.label}: {layer.reasons.map((r: Dict) => r.text).filter(Boolean).join(" ") || "bulgu var"}</p>)}
             {take.score.checked && !take.score.layers.some((layer: Dict) => layer.points > 0) && <p className="muted">Bulgu yok.</p>}
             {(!take.score.checked || !take.score.text_checked) && <p className="muted">{take.score.note}</p>}
             {settings.pro && take.score.checked && <p className="muted">Tohum {take.seed ?? "bilinmiyor"}, kusur puanı {take.score.points} (düşük olan iyi)</p>}</div>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -27,7 +28,7 @@ from voxforge.studio.dubbing import Dubbing, cues_from_words  # noqa: E402
 from voxforge.studio.editor import Editor  # noqa: E402
 from voxforge.studio.project import file_sha256  # noqa: E402
 from voxforge.studio.service import StudioError, StudioService  # noqa: E402
-from voxforge.studio.store import DB_FILENAME  # noqa: E402
+from voxforge.studio.store import DB_FILENAME, MIGRATIONS  # noqa: E402
 
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 RATE_IN = 24000
@@ -107,6 +108,29 @@ class EditorTests(unittest.TestCase):
         for bad in ({"clip:999": {"pan": 0}}, {f"clip:{first}": {"pan": 3}}, {f"clip:{first}": {"file": "x"}}, {"track:yok": {}}, {"media:x": {"media_id": 9}}):
             with self.assertRaises(StudioError):
                 self.editor.edit(slug, bad)
+
+    def test_mastering_is_one_undoable_edit_with_the_same_preview_and_export(self) -> None:
+        def pcm(path: str) -> np.ndarray:
+            with wave.open(path, "rb") as handle:
+                return np.frombuffer(handle.readframes(handle.getnframes()), dtype="<i2").reshape(-1, 2)
+
+        slug, items = self.ready("Bir cümle. İki cümle.")
+        hashes = {item["audio_path"]: file_sha256(Path(item["audio_path"])) for item in items}
+        length, clean = self.editor.view(slug)["length_ms"], pcm(self.editor.render(slug)["path"])
+        self.editor.edit(slug, {"master:all": {"master": "radio", "denoise": False}}, "Ses sonu işlemi")
+        view = self.editor.view(slug)
+        self.assertEqual((view["length_ms"], view["master"]["master"]), (length, "radio"))
+        full = pcm(self.editor.render(slug)["path"])
+        self.assertEqual(full.shape, clean.shape)
+        self.assertFalse(np.array_equal(full, clean))
+        window = slice(300 * 48, 1500 * 48)
+        self.assertTrue(np.array_equal(pcm(self.editor.preview(slug, 300, 1500)["path"]), full[window]))
+        self.assertTrue(np.array_equal(pcm(self.editor.preview(slug, 300, 1500, variant="current")["path"]), clean[window]))
+        with self.assertRaises(StudioError):
+            self.editor.edit(slug, {"master:all": {"master": "sinema", "denoise": False}})
+        self.editor.undo(slug)
+        self.assertTrue(np.array_equal(pcm(self.editor.render(slug)["path"]), clean))
+        self.assertEqual({path: file_sha256(Path(path)) for path in hashes}, hashes)
 
     @unittest.skipUnless(HAS_FFMPEG, "WAITING_RUNTIME: FFmpeg/ffprobe yok")
     def test_e02_book_formats_cancel_and_reuse(self) -> None:
@@ -197,9 +221,10 @@ class EditorTests(unittest.TestCase):
         self.service.change_mix(slug, items[0]["id"], (-2.0, 0.4))
         folder = self.service.project_dir(slug)
         with closing(sqlite3.connect(folder / DB_FILENAME)) as db, db:  # v8 projeye geri çevrilmiş kopya
-            for table in ("edl", "edl_log", "media", "slot", "direction", "direction_log", "derivative", "effect_preset", "line", "line_character"):
+            newer = "".join(sql for version, sql in MIGRATIONS.items() if version > 8)
+            for table in re.findall(r"CREATE TABLE (\w+)", newer):
                 db.execute(f"DROP TABLE {table}")
-            for table, column in (("segment", "style"), ("segment", "split_from"), ("project", "kind")):
+            for table, column in re.findall(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", newer):
                 db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
             db.execute("PRAGMA user_version = 8")
         reopened = StudioService(self.root / "projects", manager=self.manager)

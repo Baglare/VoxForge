@@ -57,6 +57,7 @@ function Editor({ slug }: { slug: string }) {
   return (
     <>
       <Head title={project.view.name} text={<>{clock(view.length_ms / 1000)} karışım{view.missing.length ? <span className="warn">, {view.missing.length} satırın sesi yok</span> : ""}{view.outdated.length ? <span className="warn">, {view.outdated.length} satırda kayıt değiştiği için eski kesim uygulanmadı</span> : ""}</>}>
+        <a className="btn" href={`#/${project.view.kind === "game" ? "oyun" : "kitap"}/${encodeURIComponent(slug)}/aktar`}>Projeye dön</a>
         <button type="button" className="btn" disabled={busy || !view.history.undo} title={`${view.history.undo ?? ""} (Ctrl+Z)`} onClick={() => act({ action: "undo" })}>Geri al</button>
         <button type="button" className="btn" disabled={busy || !view.history.redo} title={`${view.history.redo ?? ""} (Ctrl+Y)`} onClick={() => act({ action: "redo" })}>Yinele</button>
         <button type="button" className="btn main" disabled={busy || !view.length_ms} onClick={() => listen(head >= view.length_ms ? 0 : head)}>{busy ? "Hazırlanıyor…" : "İmleçten dinle"}</button>
@@ -120,7 +121,7 @@ function Mastering({ view, busy, edit, slug, head, chapter }: { view: Dict; busy
       <Select label="İşlem" value={chosen} disabled={busy} onChange={(master) => void set(master, false)} options={[["", "Yok, temiz ses"], ...view.masters.map((m: Dict) => [m.key, m.label] as [string, string])]} hint={view.masters.find((m: Dict) => m.key === chosen)?.note} />
       {chosen && <Check label="Sabit gürültüyü azalt" checked={view.master.denoise} disabled={busy} onChange={(on) => void set(chosen, on)} />}
       {chosen && <><h3>Aynı 20 saniyeyi iki hâliyle dinleyin</h3><div className="row"><button type="button" className="btn" disabled={working} onClick={() => listen("current")}>İşlemsiz dinle</button><button type="button" className="btn main" disabled={working} onClick={() => listen("proposed")}>{working ? "Hazırlanıyor…" : "İşlenmiş dinle"}</button><span className="muted">{clock(start / 1000)} noktasından; imleci çizelgede taşıyabilirsiniz.</span></div></>}
-      {Object.keys(heard).length > 0 && <dl className="facts">{Object.entries(heard).map(([key, m]) => <div key={key} style={{ display: "contents" }}><dt>{key === "proposed" ? "İşlenmiş" : "İşlemsiz"}</dt><dd>{m.lufs ?? "ölçülemedi"} LUFS, tepe {m.true_peak_dbtp ?? "ölçülemedi"} dBTP</dd></div>)}</dl>}
+      {Object.keys(heard).length > 0 && <dl className="facts">{Object.entries(heard).map(([key, m]) => <div key={key} style={{ display: "contents" }}><dt>{key === "proposed" ? "İşlenmiş" : "İşlemsiz"}</dt><dd>{m.lufs?.toLocaleString("tr") ?? "ölçülemedi"} LUFS, tepe {m.true_peak_dbtp?.toLocaleString("tr") ?? "ölçülemedi"} dBTP</dd></div>)}</dl>}
       <p className="muted">Yüksek duyulan ses daha iyi sanılabilir. Karar verirken düzey farkını hesaba katın.</p>
     </section>
   );

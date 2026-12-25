@@ -12,11 +12,30 @@ import json
 import os
 import secrets
 import socket
-import sys
 import threading
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[2] / "desktop" / "dist"
+
+
+def take_stdin():
+    """Keep the window's pipe for ourselves; child processes get an empty input instead.
+
+    ffmpeg looks at its inherited stdin. While this process waits in a read on the same pipe that
+    look never returns on Windows, so every ffmpeg call from the desktop would hang.
+    """
+    pipe = os.fdopen(os.dup(0), "rb")
+    empty = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, 0)
+    os.close(empty)
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.SetStdHandle.argtypes = [ctypes.c_ulong, ctypes.c_void_p]
+        kernel.SetStdHandle(-10 & 0xFFFFFFFF, msvcrt.get_osfhandle(0))
+    return pipe
 
 
 def open_data(folder: Path):
@@ -68,8 +87,10 @@ def main() -> None:
     ))
 
     if args.parent:
+        window = take_stdin()
+
         def watch() -> None:
-            sys.stdin.buffer.read()  # pencere kapanınca veya çökünce boru kapanır
+            window.read()  # pencere kapanınca veya çökünce boru kapanır
             server.should_exit = True
 
         threading.Thread(target=watch, daemon=True).start()

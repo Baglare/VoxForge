@@ -124,7 +124,8 @@ def inspect(path: Path) -> dict[str, Any]:
     metrics = acoustics.reference_metrics(samples, rate)
     found = findings(metrics)
     level = "bad" if any(item["level"] == "bad" for item in found) else "care" if found else "good"
-    cuts, why = _segments(samples, rate)
+    silent = any(item["code"] == "no_speech" for item in found)
+    cuts, why = ([], "Konuşma bulunamadığı için kesit önerilmiyor.") if silent else _segments(samples, rate)
     return {
         "version": INSPECTOR_VERSION, "metrics": {**metrics, "channels": channels}, "findings": found, "level": level, "label": LEVELS[level], "cuts": cuts, "cut_note": why,
         "note": "Ölçümler teknik uygunluğu gösterir; sesin karakterinize uyup uymadığını dinleyerek anlarsınız.",

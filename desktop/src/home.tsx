@@ -36,9 +36,9 @@ export function Home() {
           <textarea id="soz" value={text} rows={2} onChange={(e) => setText(e.target.value)} placeholder={PLACEHOLDER} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) start(); }} />
           <div className="row"><button className="btn main">{t("Hızlı ses oluştur")}</button><span className="muted">Ctrl+Enter</span></div>
         </form>
-        <a className="door game" href="#/oyun"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M2 8h34M2 20h22M2 32h40M58 8h20M58 20h46M58 32h28" /></svg><h2>{t("Oyun seslendirme projesi")}</h2><p>{t("Replik tablosundan oyuna hazır seslere.")}</p></a>
-        <a className="door book" href="#/kitap"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M2 4h116M2 14h108M2 24h114M2 34h60" /></svg><h2>{t("Sesli kitap ve dublaj")}</h2><p>{t("Uzun metni bölüm bölüm anlatın, altyazıyı zamanına oturtun.")}</p></a>
-        <a className="door cast" href="#/sesler"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M6 14v12M16 6v28M26 12v16" /><path d="M50 10v20M60 2v36M70 14v12" /><path d="M94 16v8M104 8v24M114 13v14" /></svg><h2>{t("Ses kütüphanesi")}</h2><p>{t("Kaydedin, tasarlayın, karakterlere verin.")}</p></a>
+        <a className="door game" href="#/oyun"><svg viewBox="0 0 120 40" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d="M2 8h34M2 20h22M2 32h40M58 8h20M58 20h46M58 32h28" /></svg><h2>{t("Oyun seslendirme projesi")}</h2><p>{t("Replik tablosundan oyuna hazır seslere.")}</p></a>
+        <a className="door book" href="#/kitap"><svg viewBox="0 0 120 40" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d="M2 4h116M2 14h108M2 24h114M2 34h60" /></svg><h2>{t("Sesli kitap ve dublaj")}</h2><p>{t("Uzun metni bölüm bölüm anlatın, altyazıyı zamanına oturtun.")}</p></a>
+        <a className="door cast" href="#/sesler"><svg viewBox="0 0 120 40" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d="M6 14v12M16 6v28M26 12v16" /><path d="M50 10v20M60 2v36M70 14v12" /><path d="M94 16v8M104 8v24M114 13v14" /></svg><h2>{t("Ses kütüphanesi")}</h2><p>{t("Kaydedin, tasarlayın, karakterlere verin.")}</p></a>
       </div>
       <div className="split">
         <section>

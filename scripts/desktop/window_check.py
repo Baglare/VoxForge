@@ -68,12 +68,13 @@ def main() -> int:
     parser.add_argument("--app", type=Path, help="Kaynaktan açarken desktop klasörü")
     parser.add_argument("--out", type=Path, default=Path.cwd(), help="Ekran görüntüleri")
     parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--args", nargs=argparse.REMAINDER, default=[], help="Pencereye verilecek ek Chromium seçenekleri (en sonda)")
     args = parser.parse_args()
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     env = {**os.environ, **({"VOXFORGE_DATA": str(args.data.resolve())} if args.data else {})}
-    command = [str(args.exe.resolve()), f"--remote-debugging-port={port}", "--remote-allow-origins=*", "--force-device-scale-factor=1"]
+    command = [str(args.exe.resolve()), f"--remote-debugging-port={port}", "--remote-allow-origins=*", "--force-device-scale-factor=1", "--mute-audio", *args.args]
     if args.app:
         command.append(str(args.app.resolve()))
     process, _desk = start_hidden(command, env)
