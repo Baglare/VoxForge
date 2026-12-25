@@ -66,6 +66,7 @@ from voxforge.playground.service import (  # noqa: E402
     prepare_uploaded_reference,
 )
 from voxforge.quality.takes import DEFAULT_ALTERNATIVES, MAX_ALTERNATIVES  # noqa: E402
+from voxforge.text import LANGUAGES  # noqa: E402
 from voxforge.studio import studio_root  # noqa: E402
 from voxforge.ui_paths import gradio_allowed_paths  # noqa: E402
 from voxforge.studio.service import StudioError, StudioService  # noqa: E402
@@ -351,7 +352,10 @@ def build_app(
                         )
                         with gr.Row():
                             seed = gr.Number(value=DEFAULT_SEED, precision=0, label="Tohum", info="Varsayılan 1234; -1 rastgele")
-                            normalize = gr.Checkbox(value=True, label="Türkçe okunuş normalizasyonu (sayı, tarih, saat)")
+                            normalize = gr.Checkbox(value=True, label="Okunuş normalizasyonu (sayı, tarih, saat)")
+                            language = gr.Dropdown(
+                                label="Metnin dili", choices=[(name, code) for code, name in LANGUAGES.items()], value="tr",
+                            )
                         post_process = gr.Checkbox(value=False, label="Çıktı sesini normalize et (FFmpeg loudnorm; ham WAV korunur)")
                         with gr.Row():
                             auto_check = gr.Checkbox(value=True, label="Üretimden sonra kalite denetimi (Whisper CPU'da, VRAM kullanmaz)")
@@ -549,9 +553,10 @@ def build_app(
             return [*after_records(records, current, errors, primary=primary, notes=notes), *b_outputs,
                     primary["id"] if primary else None]
 
-        def generate_b(choice, text_value, profile_value, reference, seed_value, normalize_value, device_value, transcript, post):
+        def generate_b(choice, text_value, profile_value, reference, seed_value, normalize_value, device_value, transcript, post, language_value="tr"):
             kind, _, value = (choice or "").partition(":")
-            common = {"seed": seed_value, "normalize": normalize_value, "device": device_value, "reference": reference, "post_process": post}
+            common = {"seed": seed_value, "normalize": normalize_value, "device": device_value, "reference": reference, "post_process": post,
+                      "language": language_value}
             if kind == "xtts" and value in INFERENCE_PRESET_KWARGS:
                 return service.generate(text_value, "xtts", profile_value, engine_settings=INFERENCE_PRESET_KWARGS[value],
                                         preset_key=f"xtts:{value}", **common)
@@ -566,7 +571,7 @@ def build_app(
             text_value, engine_value, chatter_value, voxcpm_value, device_value, transcript, profile_value, seed_value,
             normalize_value, preset_value, cfg_v, steps_v, style_v, pacing_v, sp_v, pp_v, current,
             source_value="library", upload_value=None, permission_value=False, xtts_mode_value=INFERENCE_PRESET_DEFAULT,
-            post_value=False, ab_value=False, ab_choice_value=None,
+            post_value=False, ab_value=False, ab_choice_value=None, language_value="tr",
         ):
             # Son çıktı: bu çağrıda üretilen A kaydının kimliği (yoksa None). Otomatik kalite zinciri yalnız
             # bunu kullanır; üretim başarısızsa önceki seçim gösterilmeye devam eder ama denetlenmez.
@@ -604,7 +609,7 @@ def build_app(
                     text_value, [key], profile_value, seed=_seed(seed_value), normalize=normalize_value,
                     device=device_value or "cuda", reference_text=transcript, controls=controls, preset_key=preset_key,
                     reference=reference, engine_settings=INFERENCE_PRESET_KWARGS[mode] if is_xtts else None,
-                    post_process=bool(post_value),
+                    post_process=bool(post_value), language=language_value or "tr",
                 )
             finally:  # üretim öncesi/sırasında beklenmeyen hata da sahipsiz referans bırakmaz
                 if use_upload:
@@ -615,7 +620,7 @@ def build_app(
                 try:
                     b_record = generate_b(
                         ab_choice_value, text_value, profile_value, reference, (primary.get("settings") or {}).get("seed"),
-                        normalize_value, device_value or "cuda", transcript, bool(post_value),
+                        normalize_value, device_value or "cuda", transcript, bool(post_value), language_value or "tr",
                     )
                     records.append(b_record)
                 except Exception as exc:  # noqa: BLE001 - A korunur, B hatası gösterilir
@@ -685,7 +690,7 @@ def build_app(
         generate.click(
             on_generate,
             [text, engine, chatterbox_setting, voxcpm_setting, device, reference_text, profile, seed, normalize, preset, *panel, selected,
-             voice_source, upload_audio, upload_permission, xtts_mode, post_process, ab_enabled, ab_choice],
+             voice_source, upload_audio, upload_permission, xtts_mode, post_process, ab_enabled, ab_choice, language],
             [*outputs, result_b_audio, result_b_info, generated_id],
         ).then(quality_tab.after_generation, [generated_id, auto_check, auto_retake, auto_count], [result_quality, *quality_tab.outputs])
         comparison_outputs = [result_audio, result_file, result_info, status, selected, compare_message, *slot_components]

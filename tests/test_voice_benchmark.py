@@ -27,6 +27,7 @@ ALL_IDS = [item.item_id for item in TEST_ITEMS]
 class MetricTests(unittest.TestCase):
     def test_turkish_normalisation_and_edit_counts(self) -> None:
         self.assertEqual(normalize_for_cer("İstanbul'da IŞIK 3 kez!"), "istanbul da ışık üç kez")
+        self.assertEqual(normalize_for_cer("Fener hâlâ yanıyor, kâtip."), normalize_for_cer("fener hala yanıyor katip"))
         counts = edit_counts("abc", "abxcdd")
         self.assertEqual((counts.substitutions, counts.deletions, counts.insertions), (0, 0, 3))
         self.assertEqual(edit_counts("abcd", "abd").deletions, 1)

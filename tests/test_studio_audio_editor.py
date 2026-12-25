@@ -20,7 +20,7 @@ from voxforge.playground.audio_join import PEAK_LIMIT
 from voxforge.quality.director import QualityDirector
 from voxforge.studio.project import file_sha256
 from voxforge.studio.service import StudioError, StudioService
-from voxforge.studio.store import DB_FILENAME
+from voxforge.studio.store import DB_FILENAME, SCHEMA_VERSION
 
 RATE = 24000
 
@@ -219,7 +219,7 @@ class StudioAudioEditorTests(unittest.TestCase):
                 with ZipFile(bundle) as archive, ZipFile(broken, "w") as output:
                     database.write_bytes(archive.read(DB_FILENAME))
                     with closing(sqlite3.connect(database)) as db, db:
-                        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+                        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
                         db.execute(sql)
                     for member in archive.namelist():
                         data = database.read_bytes() if member == DB_FILENAME else archive.read(member)

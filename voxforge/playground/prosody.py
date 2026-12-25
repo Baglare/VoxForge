@@ -301,8 +301,15 @@ class ChunkPlan:
     pauses: list[float] | None  # None = legacy join (0.2 s, untrimmed)
     trim: bool
 
+    @property
+    def boundaries(self) -> list[str]:
+        """Text boundary at every join (sentence / clause / word): evidence for the quality check."""
+        from voxforge.quality.pauses import text_boundary
 
-def plan_chunks(text: str, controls: VoxControls, max_chars: int, normalize: bool) -> ChunkPlan:
+        return [text_boundary(chunk) for chunk in self.chunks[:-1]]
+
+
+def plan_chunks(text: str, controls: VoxControls, max_chars: int, normalize: bool, language: str = "tr") -> ChunkPlan:
     """Synthesis chunks for ``text``.
 
     standard: the original Playground behaviour (sentences packed to ``max_chars``).
@@ -315,13 +322,13 @@ def plan_chunks(text: str, controls: VoxControls, max_chars: int, normalize: boo
     if controls.pacing == "standard":
         from voxforge.playground.service import split_for_engine
 
-        spoken, chunks = split_for_engine(text, max_chars, normalize)
+        spoken, chunks = split_for_engine(text, max_chars, normalize, language)
         return ChunkPlan(spoken, chunks, None, False)
 
     from voxforge.text import prepare_segments, segment_text
 
     if normalize:
-        segments = [(item.segment.paragraph, item.spoken) for item in prepare_segments(text, max_chars=max_chars)]
+        segments = [(item.segment.paragraph, item.spoken) for item in prepare_segments(text, max_chars=max_chars, language=language)]
     else:
         segments = [(segment.paragraph, segment.text) for segment in segment_text(text, max_chars=max_chars)]
     chunks: list[str] = []

@@ -54,6 +54,28 @@ Karar ayrı tutulur:
 Seçim hiçbir zaman kendiliğinden değişmez; en iyi take yalnız **önerilir** (sıralama: karar, güvenli büyük/küçük
 bulgu sayısı, CER, benzerlik).
 
+## VF-025: dil, duraklama yeri ve denetim kapsamı
+
+Rapor şeması **2**, denetleyici `vf025-2` (düzeltme işareti farkı hata sayılmaz, WER eklendi). Eski raporlar okunmaya devam eder; yeni alanlar yoksa boş sayılır.
+
+- **Dil.** İstek `tr`, `en` veya `auto` taşır; verilmezse eskisi gibi `tr`. Türkçe normalizasyon İngilizce metne
+  uygulanmaz (`voxforge/text/normalize_en.py`). `detected` yalnız `auto` istendiğinde doludur; açık dil seçilince
+  Whisper algılama yapmaz ve rapor bunu algılamış gibi göstermez. İngilizce hece sayısı tahmindir, bu yüzden
+  İngilizce hız bulguları düşük güvenlidir.
+- **Duraklamanın yeri.** Her ≥ 0,2 sn iç sessizlik cümle, yan cümle, kelime arası, kelime içi veya bilinmiyor diye
+  sınıflanır (`report["pauses"]`). Kelime içi kesinti için iki bağımsız işaret gerekir: (1) ASR kelime aralığı
+  boşluğu iki yandan konuşmayla sarıyor ya da tek kelime iki parça yazılmış; (2) boşluk tam sıfır örnek (montaj)
+  ya da motorun bilerek eklediği birleşme. İkisi varsa yüksek güven, yalnız biri varsa şüphe.
+- **Kesme yok.** Yeri bilinmeyen boşluk için öneri "yeniden üret" veya "dinle"dir. `quality/repair.py` yalnız
+  cümle/yan cümle sınırındaki sessiz karelere dokunur ve ayrı bir türev dosya yazar.
+- **Kapsam.** ASR çalışmadıysa temiz ses `audio_only` olur ("metin doğrulanmadı"); `ok` olmaz.
+- **Ses kimliği.** ECAPA için evrensel eşik yok. Aynı karakterin aynı dilde en az 3 onaylı örneği yoksa değer
+  gösterilir ama yargılanmaz (`identity.status = not_calibrated`).
+- **Seviye.** BS.1770 LUFS ve 4x örneklenmiş gerçek tepe raporlanır; ses değiştirilmez.
+
+Doğrulanmadı: kelime ortası kuralının eşikleri yalnız sentetik ton fikstürleriyle sınandı. Gerçek Whisper zaman
+damgalarıyla ve gerçek İngilizce sesle doğrulama sabah kabulüne kaldı.
+
 ## Voice Takes
 
 - Grup: `outputs/playground/takes/pg-<kayıt>.json` (cümle için `pg-<kayıt>-s<n>.json`). Tarif (varyant, profil,
@@ -81,7 +103,8 @@ bulgu sayısı, CER, benzerlik).
 ## VoxCPM2 model revizyonu sabitlendi (doğrulama sırasında bulundu)
 
 Hub'daki `openbmb/VoxCPM2` `main` dalı 2026-11-14'te yeni revizyona (`7936080b`) geçti: config, AudioVAE ve
-tokenizer aynı, `model.safetensors` farklı. Playground ve benchmark `from_pretrained("openbmb/VoxCPM2")` ile
+tokenizer aynı; `model.safetensors` o gün farklı sanıldı. **Düzeltme (2026-12-25):** iki revizyonun SHA-256
+özetleri aynı, yalnız README farklı. Playground ve benchmark `from_pretrained("openbmb/VoxCPM2")` ile
 sabitlenmemiş yüklüyordu; yerel `refs/main` yeni revizyonu gösterdiği için her açılışta ~4,6 GB indirmeye
 başlıyor (önceki denemelerden ~7,4 GB yarım `.incomplete` dosya kalmış) ve tamamlansaydı sesi sessizce
 değiştirecekti. Artık `scripts/benchmark/engine_pins.json` içindeki `32279eff` revizyonu (VF-015–017 ölçümleri)

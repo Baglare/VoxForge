@@ -1,0 +1,9 @@
+Key,Id,Shared Comments,English(en),Turkish(tr)
+Dock/Greeting,1001,"character=pilot; emotion=calm; Night shift, first call. She has not slept.",The harbour is quiet tonight. Too quiet.,Liman bu gece sessiz. Fazla sessiz.
+Dock/Order,1002,character=dispatcher; emotion=serious; Radio call from the switchboard.,"Courier seven, pick up the red crate at 21:40.","Kurye yedi, kırmızı sandığı 21:40'ta al."
+Dock/Refuse,1003,character=pilot; emotion=irony; She knows the crate is empty.,"Of course. The empty red crate, right?","Tabii. Şu boş kırmızı sandık, değil mi?"
+Storm/Warning,1004,character=dispatcher; emotion=tension; Wind is rising.,"Turn back now, the bridge is closing.","Hemen dön, köprü kapanıyor."
+Storm/Answer,1005,character=pilot; emotion=anger,I can still make it. Keep the light on!,Hâlâ yetişebilirim. Işığı açık tut!
+Storm/Light,1006,character=keeper; emotion=fear; First line of the lighthouse keeper.,The lamp will hold for three more minutes.,Fener üç dakika daha dayanır.
+End/Arrival,1007,character=keeper; emotion=calm,You are the first one who came back.,Geri dönen ilk kişi sensin.
+End/Close,1008,character=dispatcher; emotion=neutral; Last line of the mission.,Delivery confirmed. Get some sleep.,Teslimat tamam. Biraz uyu.

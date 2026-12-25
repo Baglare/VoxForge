@@ -23,7 +23,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from voxforge.text.languages import DEFAULT_LANGUAGE, validate_language
+from voxforge.text.normalize_en import EN_NORMALIZER_VERSION, add_english_rules
+
 NORMALIZER_VERSION = "tr-1"
+NORMALIZER_VERSIONS = {"tr": NORMALIZER_VERSION, "en": EN_NORMALIZER_VERSION}
 
 ONES = ["", "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz"]
 TENS = ["", "on", "yirmi", "otuz", "kırk", "elli", "altmış", "yetmiş", "seksen", "doksan"]
@@ -63,11 +67,21 @@ class NormalizationResult:
     version: str = NORMALIZER_VERSION
 
 
+def entries_for(entries: Iterable["LexiconEntry"], voice: str | None) -> list["LexiconEntry"]:
+    """Entries that apply to a line read by ``voice`` (``None`` = narrator)."""
+    return [entry for entry in entries if not entry.voice or entry.voice == voice]
+
+
 @dataclass(frozen=True)
 class LexiconEntry:
     word: str
     spoken: str
     case_sensitive: bool = False
+    language: str = ""  # boş = her dilde; "tr"/"en" = yalnız o dildeki replikler
+    voice: str = ""  # boş = projede herkes; dolu = yalnız bu sesle okunan replikler
+
+    def applies_to(self, language: str) -> bool:
+        return not self.language or self.language == language
 
     def pattern(self) -> re.Pattern[str]:
         name = r"\s+".join(re.escape(part) for part in self.word.split())
@@ -134,13 +148,18 @@ def _number_words(integer_text: str, fraction: str | None) -> str | None:
 
 
 def load_lexicon(path: Path) -> list[LexiconEntry]:
-    """JSON: ``{"entries": [{"word": "VoxForge", "spoken": "voks forc", "case_sensitive": true}]}``."""
+    """JSON: ``{"entries": [{"word": "VoxForge", "spoken": "voks forc", "case_sensitive": true}]}``.
+
+    Optional ``"language": "tr"|"en"`` limits an entry to lines in that language, so one
+    proper name can have a different reading per language.
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     return [
         LexiconEntry(
             word=str(item["word"]),
             spoken=str(item["spoken"]),
             case_sensitive=bool(item.get("case_sensitive", False)),
+            language=str(item.get("language") or ""),
         )
         for item in data.get("entries", [])
         if str(item.get("word", "")).strip()
@@ -165,9 +184,9 @@ class _Collector:
             self.items.append(Transformation(start, end, self.text[start:end], spoken, rule))
 
 
-def _apply_lexicon(collector: _Collector, entries: Iterable[LexiconEntry]) -> None:
-    for entry in sorted(entries, key=lambda item: (-len(item.word), not item.case_sensitive)):
-        if not entry.word.strip():
+def _apply_lexicon(collector: _Collector, entries: Iterable[LexiconEntry], language: str) -> None:
+    for entry in sorted(entries, key=lambda item: (-len(item.word), not item.voice, not item.language, not item.case_sensitive)):
+        if not entry.word.strip() or not entry.applies_to(language):
             continue
         for match in entry.pattern().finditer(collector.text):
             collector.add(match.start(), match.end(), entry.spoken, "lexicon", keep_suffix=False)
@@ -192,10 +211,28 @@ def lexicon_spans(text: str, entries: Iterable[LexiconEntry]) -> list[tuple[int,
     return merged
 
 
-def normalize_text(text: str, lexicon: Iterable[LexiconEntry] = ()) -> NormalizationResult:
+def normalize_text(
+    text: str, lexicon: Iterable[LexiconEntry] = (), language: str = DEFAULT_LANGUAGE,
+) -> NormalizationResult:
+    """Spoken form of ``text``; the Turkish rules never touch English text and vice versa."""
+    language = validate_language(language)
     collector = _Collector(text)
-    _apply_lexicon(collector, lexicon)
+    _apply_lexicon(collector, lexicon, language)
+    if language == "en":
+        add_english_rules(collector)
+    else:
+        _add_turkish_rules(collector)
+    transformations = tuple(sorted(collector.items, key=lambda item: item.start))
+    return NormalizationResult(
+        original=text,
+        spoken=apply_transformations(text, transformations),
+        transformations=transformations,
+        version=NORMALIZER_VERSIONS[language],
+    )
 
+
+def _add_turkish_rules(collector: _Collector) -> None:
+    text = collector.text
     for match in _DATE.finditer(text):
         day, month, year = int(match.group(1)), int(match.group(3)), int(match.group(4))
         if 1 <= day <= 31 and 1 <= month <= 12:
@@ -240,13 +277,6 @@ def normalize_text(text: str, lexicon: Iterable[LexiconEntry] = ()) -> Normaliza
         words = _number_words(match.group(1), match.group(2))
         if words:
             collector.add(start, end, words, "number")
-
-    transformations = tuple(sorted(collector.items, key=lambda item: item.start))
-    return NormalizationResult(
-        original=text,
-        spoken=apply_transformations(text, transformations),
-        transformations=transformations,
-    )
 
 
 def apply_transformations(

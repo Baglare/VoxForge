@@ -17,8 +17,8 @@ from zipfile import ZIP_STORED, ZipFile
 from voxforge.studio.project import ProjectSettings, file_sha256
 from voxforge.studio.store import DB_FILENAME, MIGRATIONS, SCHEMA_VERSION, ProjectStore
 
-SOURCE_EXTENSIONS = {".txt", ".docx", ".epub"}
-AUDIO_MEMBER = re.compile(r"(?:audio|voices)/[a-zA-Z0-9][a-zA-Z0-9_-]*\.wav")
+SOURCE_EXTENSIONS = {".txt", ".docx", ".epub", ".pdf"}
+AUDIO_MEMBER = re.compile(r"(?:audio|voices|media)/[a-zA-Z0-9][a-zA-Z0-9_-]*\.wav")
 WINDOWS_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\.wav", re.IGNORECASE)
 
 
@@ -69,6 +69,14 @@ def _rewrite_paths(
         if db.execute("PRAGMA quick_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("Yedek veritabanı bütünlük denetiminden geçmedi.")
         db.execute("PRAGMA journal_mode = DELETE")
+        if version >= 9:
+            db.execute("DELETE FROM derivative")  # efektli dosyalar yedeklenmez; temiz sesten yeniden üretilir
+        if version >= 11:
+            for key, path, digest in db.execute("SELECT id, path, sha256 FROM media").fetchall():
+                db.execute("UPDATE media SET path = ?, origin_path = NULL WHERE id = ?", (asset(path, "media", digest), key))
+        if version >= 12:  # sürümlü paketler ve dış klasör bu bilgisayara aittir
+            db.execute("DELETE FROM build")
+            db.execute("UPDATE project SET export_dir = NULL")
         project = db.execute("SELECT settings_json, source_format FROM project WHERE id = 1").fetchone()
         if not project:
             raise ValueError("Yedekte Studio projesi bulunamadı.")

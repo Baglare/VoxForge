@@ -257,7 +257,7 @@ class StudioBookTests(unittest.TestCase):
                 return asyncio.run(app.call_function(fn, list(values)))["prediction"]
 
             upload = FileData(path=str(document), orig_name=document.name).model_dump()
-            message, choice = event("on_create", "Kitap", "", upload, None, None, "narration", "", "voxcpm2")
+            message, choice = event("on_create", "Kitap", "", upload, None, None, "narration", "", "voxcpm2", "tr")
             self.assertIn("7 segment", message)
             slug = choice["value"]
             event("on_project_change", slug)

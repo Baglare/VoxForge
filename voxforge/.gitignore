@@ -1,0 +1,2 @@
+# Kökteki "models/" kuralı ağırlık klasörleri içindir; buradaki models bir kaynak paketidir.
+!models/

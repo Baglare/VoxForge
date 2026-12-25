@@ -45,13 +45,15 @@ from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = REPO_ROOT / "scripts" / "benchmark"
-for _path in (str(REPO_ROOT), str(BENCH_DIR)):
+for _path in (str(REPO_ROOT), str(BENCH_DIR), str(Path(__file__).parent)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from local_engines import LOCAL_LOADERS, TORCH_FREE  # noqa: E402
 from run_engine import Torch, package_versions, save_pcm16, supported_kwargs  # noqa: E402
 from sources import chatterbox_pin_problem, load_pins, source_revision, voxcpm_model_source  # noqa: E402
 
+from voxforge.offline import OFFLINE_ENV, install_network_guard  # noqa: E402
 from voxforge.playground.audio_join import join_wavs  # noqa: E402
 
 PROTOCOL_PREFIX = "@@VF "
@@ -102,11 +104,11 @@ def load_mock(device: str) -> tuple[Synth, dict[str, Any]]:
 
     engine = MockTTSEngine()
 
-    def synth(text: str, out_path: Path, reference: Path | None, settings: dict[str, Any], seed: int) -> dict[str, Any]:
+    def synth(text: str, out_path: Path, reference: Path | None, settings: dict[str, Any], seed: int, language: str = "tr") -> dict[str, Any]:
         if settings:
             raise ValueError(f"Mock motor ayar kabul etmiyor: {sorted(settings)}")
-        engine.tts_to_file(text=text, file_path=str(out_path))
-        return {}
+        engine.tts_to_file(text=text, file_path=str(out_path), language=language)
+        return {"warnings": ["TEST/MOCK: sentetik ton, konuşma değil."]}
 
     return synth, {"model": "mock-sine-v1", "defaults": {}}
 
@@ -117,9 +119,9 @@ def load_xtts(device: str) -> tuple[Synth, dict[str, Any]]:
 
     engine = create_engine("xtts")
 
-    def synth(text: str, out_path: Path, reference: Path | None, settings: dict[str, Any], seed: int) -> dict[str, Any]:
+    def synth(text: str, out_path: Path, reference: Path | None, settings: dict[str, Any], seed: int, language: str = "tr") -> dict[str, Any]:
         result = engine.synthesize(
-            SynthesisRequest(text=text, out_path=out_path, language="tr", reference_path=reference, preset=dict(settings))
+            SynthesisRequest(text=text, out_path=out_path, language=language, reference_path=reference, preset=dict(settings))
         )
         return {"applied": result.params, "warnings": result.warnings}
 
@@ -140,11 +142,11 @@ def load_chatterbox(device: str) -> tuple[Synth, dict[str, Any]]:
         raise RuntimeError("Kurulu chatterbox-tts t3_model='v3' desteklemiyor (setup_env.ps1 -Engine chatterbox).")
     model = ChatterboxMultilingualTTS.from_pretrained(**load_kwargs)
 
-    def synth(text: str, out_path: Path, reference: Path | None, settings: dict[str, Any], seed: int) -> dict[str, Any]:
+    def synth(text: str, out_path: Path, reference: Path | None, settings: dict[str, Any], seed: int, language: str = "tr") -> dict[str, Any]:
         if reference is None:
             raise ValueError("Chatterbox referans ses ister.")
         _reject_unknown(model.generate, settings)
-        wav = model.generate(text, language_id="tr", audio_prompt_path=str(reference), **settings)
+        wav = model.generate(text, language_id=language, audio_prompt_path=str(reference), **settings)
         save_pcm16(out_path, wav, model.sr)
         return {"applied": dict(settings)}
 
@@ -223,7 +225,7 @@ def memoized_prompt_builder(
     return wrapped
 
 
-def load_voxcpm(device: str) -> tuple[Synth, dict[str, Any]]:
+def load_voxcpm(device: str, spec: dict[str, Any] | None = None) -> tuple[Synth, dict[str, Any]]:
     from voxcpm import VoxCPM
     from voxcpm.model.voxcpm2 import VoxCPM2Model
 
@@ -233,7 +235,11 @@ def load_voxcpm(device: str) -> tuple[Synth, dict[str, Any]]:
     )
     if "device" in dropped:
         raise RuntimeError("Kurulu voxcpm cihaz seçimini desteklemiyor; sessiz CPU'ya geçiş riski nedeniyle durduruldu.")
-    model_path, model_info = voxcpm_model_source()  # VF-018: sabit revizyon, yalnız yerel önbellek
+    if spec is None:
+        model_path, model_info = voxcpm_model_source()  # VF-018: sabit revizyon, yalnız yerel önbellek
+    else:  # VF-026: registry'de doğrulanmış başka revizyon
+        model_path = spec["model_dir"]
+        model_info = {"model": spec["model_id"], "revision": spec["revision"], "pinned": False, "path": model_path}
     model = VoxCPM.from_pretrained(model_path, **load_kwargs)
     tts = model.tts_model
     actual = str(getattr(tts, "device", device))
@@ -258,6 +264,7 @@ def load_voxcpm(device: str) -> tuple[Synth, dict[str, Any]]:
         reference_text: str | None = None,
         style: str | None = None,
         voice_design: bool = False,
+        language: str = "tr",  # VoxCPM2 dili metinden anlar; ayrı bir dil parametresi yok
     ) -> dict[str, Any]:
         style = clean_style(style)
         if voice_design and not isinstance(tts, VoxCPM2Model):
@@ -306,7 +313,7 @@ def load_voxcpm(device: str) -> tuple[Synth, dict[str, Any]]:
         }
 
     return synth, {
-        "model": f"openbmb/VoxCPM2@{model_info['revision'][:8]}",
+        "model": spec["identity"] if spec else f"openbmb/VoxCPM2@{model_info['revision'][:8]}",
         "source": model_info,
         "mode": "controllable; ultimate isteğe bağlı",
         "sample_rate": sample_rate,
@@ -330,13 +337,6 @@ LOADERS: dict[str, Callable[[str], tuple[Synth, dict[str, Any]]]] = {
 
 
 # ---- helpers -----------------------------------------------------------------------------
-def concat_pcm16(
-    parts: list[Path], out_path: Path, pause_seconds: float | list[float] = CHUNK_PAUSE_SECONDS, trim: bool = False
-) -> float:
-    """Join same-format PCM WAV parts; returns the duration in seconds (see audio_join)."""
-    return float(join_wavs(parts, out_path, pauses=pause_seconds, trim=trim)["duration"])
-
-
 def vram_snapshot(torch_helper: Torch) -> dict[str, Any]:
     torch = torch_helper.torch
     if torch is None or not torch.cuda.is_available():
@@ -401,6 +401,8 @@ def handle_synth(request: dict[str, Any], synth: Synth, torch_helper: Torch) -> 
         extra["reference_text"] = str(request["reference_text"])
     if request.get("style"):
         extra["style"] = str(request["style"])
+    if request.get("language"):
+        extra["language"] = str(request["language"])
     if request.get("voice_design") is True:
         extra["voice_design"] = True
     pauses = request.get("pauses")
@@ -431,7 +433,8 @@ def handle_synth(request: dict[str, Any], synth: Synth, torch_helper: Torch) -> 
             parts.append(part)
         torch_helper.sync()
         seconds = time.perf_counter() - started
-        audio_seconds = concat_pcm16(parts, out_path, CHUNK_PAUSE_SECONDS if pauses is None else pauses, trim)
+        joined = join_wavs(parts, out_path, pauses=CHUNK_PAUSE_SECONDS if pauses is None else pauses, trim=trim)
+        audio_seconds = float(joined["duration"])
     finally:
         for part in parts:
             part.unlink(missing_ok=True)
@@ -444,7 +447,7 @@ def handle_synth(request: dict[str, Any], synth: Synth, torch_helper: Torch) -> 
         "chunks": len(chunks),
         "chunk_seconds": chunk_seconds,
         "stage_seconds": stage_seconds,
-        "join": {"pauses": pauses, "trim": trim},
+        "join": {"pauses": pauses, "trim": trim, "spans": joined["spans"]},
         "seed": seed,
         "applied_settings": applied,
         "warnings": warnings,
@@ -454,14 +457,25 @@ def handle_synth(request: dict[str, Any], synth: Synth, torch_helper: Torch) -> 
 
 
 def serve(engine: str, channel: Channel, device: str = "cuda") -> int:
+    os.environ.update(OFFLINE_ENV)
+    install_network_guard()  # eksik dosyada sessiz indirme yerine açık hata
     torch_helper = Torch()
     if engine == "mock":
         device = "cpu"  # Mock GPU kullanmaz
+    raw_spec = os.environ.get("VOXFORGE_MODEL_SPEC")
+    spec = json.loads(raw_spec) if raw_spec and engine not in ENGINES else None
+    loader_name = spec["loader"] if spec else engine
     try:
-        check_device(engine, device, torch_helper)
+        if engine not in ENGINES and spec is None:
+            raise ValueError(f"Bilinmeyen motor: {engine}")
+        if loader_name not in TORCH_FREE:
+            check_device(engine, device, torch_helper)
         torch_helper.reset_peak()
         started = time.perf_counter()
-        synth, info = LOADERS[engine](device)
+        if spec is None:
+            synth, info = LOADERS[engine](device)
+        else:
+            synth, info = (load_voxcpm if loader_name == "voxcpm2" else LOCAL_LOADERS[loader_name])(device, spec)
         torch_helper.sync()
         load_seconds = round(time.perf_counter() - started, 2)
     except Exception as exc:  # noqa: BLE001 - reported to the UI
@@ -504,7 +518,7 @@ def serve(engine: str, channel: Channel, device: str = "cuda") -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--engine", required=True, choices=ENGINES)
+    parser.add_argument("--engine", required=True)
     parser.add_argument("--device", default="cuda", choices=DEVICES)
     args = parser.parse_args(argv)
     channel = Channel()

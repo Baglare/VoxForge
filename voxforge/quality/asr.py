@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from voxforge.playground.workers import REPO_ROOT, EngineManager, WorkerError, bench_python
+from voxforge.text.languages import validate_language
 
 ASR_WORKER = REPO_ROOT / "scripts" / "quality" / "asr_worker.py"
 ASR_ENGINE = "asr"
@@ -22,9 +23,13 @@ ASR_TIMEOUT = 900.0
 
 
 class Recogniser(Protocol):
-    """Anything that turns a WAV into words; ``reference`` asks for speaker similarity too."""
+    """Anything that turns a WAV into words; ``reference`` asks for speaker similarity too.
 
-    def transcribe(self, wav: Path, reference: Path | None = None) -> dict[str, Any]: ...
+    ``language`` is ``tr``, ``en`` or ``auto`` (the recogniser detects it and reports
+    ``detected_language``). It is only passed when it is not the old default ``tr``.
+    """
+
+    def transcribe(self, wav: Path, reference: Path | None = None, language: str = "tr") -> dict[str, Any]: ...
 
 
 def eval_python() -> Path:
@@ -52,15 +57,19 @@ class AsrClient:
             )
         return None
 
-    def transcribe(self, wav: Path, reference: Path | None = None) -> dict[str, Any]:
+    def transcribe(self, wav: Path, reference: Path | None = None, language: str = "tr") -> dict[str, Any]:
+        language = validate_language(language, allow_auto=True)
         problem = self.problem()
         if problem:
             raise WorkerError(problem)
-        payload = {"wav": str(wav), "reference": str(reference) if reference else None}
+        payload = {"wav": str(wav), "reference": str(reference) if reference else None, "language": language}
         reply = self.manager.call(ASR_ENGINE, "transcribe", payload, device=self.device)
         worker = reply.get("worker") or {}
         reply["asr"] = {
             **(reply.get("asr") or {}),
+            "requested_language": language,
+            "detected_language": reply.get("detected_language"),
+            "language_probability": reply.get("language_probability"),
             "model": worker.get("model") or (reply.get("asr") or {}).get("model"),
             "device": worker.get("device", self.device),
             "load_seconds": worker.get("load_seconds") if reply.get("loaded_now") else None,

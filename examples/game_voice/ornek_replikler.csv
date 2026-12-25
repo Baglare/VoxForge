@@ -1,0 +1,17 @@
+line_id,character_id,language,source_text,spoken_text,emotion,delivery_hint,variant,target_duration_ms,device_preset
+liman_001,anlatici,tr,"Fırtına dindiğinde liman hâlâ karanlıktı.",,sakin,ağır ve net,,3200,clean
+liman_001,anlatici,en,"When the storm settled, the harbour was still dark.",,calm,slow and clear,,3200,clean
+liman_002,santral,tr,"Kurye 7, saat 21:40 teslimatı için rıhtıma geç.",,ciddi,telsiz disiplini,,3600,radio
+liman_002,santral,en,"Courier 7, move to the pier for the 21:40 delivery.",,serious,radio discipline,,3600,radio
+liman_003,kurye,tr,"Anlaşıldı. Rüzgâr sert, iki dakika gecikirim.",,gergin,,,3000,radio
+liman_003,kurye,en,"Copy that. The wind is rough, I will be two minutes late.",,tense,,,3000,radio
+liman_004,santral,tr,"Dikkat, üçüncü iskele kapandı!",,telaşlı,,,2400,pa
+liman_004,santral,en,"Attention, the third pier is closed!",,alarmed,,,2400,pa
+liman_005,kurye,tr,"Paket kuru. Kutunun içinden bir ses geliyor.",,şaşkın,fısıltıya yakın,,3400,clean
+liman_005,kurye,en,"The parcel is dry. Something inside the box is ticking.",,puzzled,close to a whisper,,3400,clean
+liman_005,kurye,tr,"Paket ıslandı. Yine de içinden bir ses geliyor.",,şaşkın,,islak,3400,clean
+liman_005,kurye,en,"The parcel got wet. Something inside is still ticking.",,puzzled,,islak,3400,clean
+liman_006,anlatici,tr,"Kurye kutuyu yere bıraktı ve üç adım geri çekildi.",,sakin,,,3600,clean
+liman_006,anlatici,en,"The courier set the box down and took three steps back.",,calm,,,3600,clean
+liman_007,santral,tr,"Kutuyu açma. Tekrar ediyorum, açma.",,sert,,,2800,radio
+liman_007,santral,en,"Do not open the box. I repeat, do not open it.",,firm,,,2800,radio

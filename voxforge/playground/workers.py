@@ -24,17 +24,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from voxforge.offline import OFFLINE_ENV
+from voxforge.processes import GpuBusy, GpuLease, bind_to_parent
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKER_SCRIPT = REPO_ROOT / "scripts" / "playground" / "engine_worker.py"
 PROTOCOL_PREFIX = "@@VF "
-LOAD_TIMEOUT_SECONDS = 900.0  # ilk açılışta model önbellekten yüklenir; indirme gerekiyorsa uzun sürebilir
+LOAD_TIMEOUT_SECONDS = 900.0  # model yalnız yerel diskten yüklenir; soğuk disk yavaş olabilir
 SYNTH_TIMEOUT_SECONDS = 1800.0
 SHUTDOWN_GRACE_SECONDS = 20.0
+GPU_WAIT_SECONDS = 30.0  # başka bir VoxForge süreci modeli boşaltana kadar
+BUILTIN_ENGINES = ("mock", "xtts", "chatterbox-v3", "voxcpm2")
 DEVICES = ("cuda", "cpu")
 
 
 class WorkerError(RuntimeError):
     """Engine worker failed to start, crashed or rejected a request."""
+
+
+class EngineBusy(WorkerError):
+    """Another VoxForge process holds the GPU. Nothing is wrong with the request; it can run later."""
 
 
 def data_root() -> Path:
@@ -49,9 +58,19 @@ def bench_python(name: str) -> Path:
     return data_root() / "Environments" / f"VoxForge-bench-{name}" / "Scripts" / "python.exe"
 
 
+def main_python() -> Path:
+    """Main environment for XTTS. The portable app's own Python has no TTS package, so it uses the installed one."""
+    installed = data_root() / "Environments" / "VoxForge" / ".venv" / "Scripts" / "python.exe"
+    if (Path(sys.prefix) / "Lib" / "site-packages" / "TTS").is_dir() or not installed.is_file():
+        return Path(sys.executable)
+    return installed
+
+
 def engine_python(engine: str) -> Path:
-    if engine in ("xtts", "mock"):
-        return Path(sys.executable)  # ana .venv (Studio ile aynı XTTS kurulumu)
+    if engine == "mock":
+        return Path(sys.executable)
+    if engine == "xtts":
+        return main_python()  # ana .venv (Studio ile aynı XTTS kurulumu)
     if engine == "chatterbox-v3":
         return bench_python("chatterbox")
     if engine == "voxcpm2":
@@ -107,6 +126,7 @@ def worker_env(base: dict[str, str] | None = None, device: str = "cuda") -> dict
         env["PATH"] = prepend_path(env.get("PATH", ""), ffmpeg)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    env.update(OFFLINE_ENV)  # hiçbir worker model/tokenizer indiremez (voxforge.offline)
     return env
 
 
@@ -171,6 +191,8 @@ class EngineManager:
         load_timeout: float = LOAD_TIMEOUT_SECONDS,
         synth_timeout: float = SYNTH_TIMEOUT_SECONDS,
         worker_script: Path = WORKER_SCRIPT,
+        registry: Any = None,
+        gpu_wait: float = GPU_WAIT_SECONDS,
     ) -> None:
         self.log_dir = Path(log_dir)
         self.worker_script = Path(worker_script)
@@ -178,6 +200,9 @@ class EngineManager:
         self.env = env
         self.load_timeout = load_timeout
         self.synth_timeout = synth_timeout
+        self.registry = registry  # None: gerekince voxforge.models.default_registry()
+        self.gpu_wait = gpu_wait
+        self.gpu = GpuLease(data_root() / "Runtimes" / "VoxForge" / "gpu.lock")
         self._lock = threading.Lock()
         self._current: WorkerProcess | None = None
         self.started_count = 0  # testler ve durum satırı için
@@ -204,12 +229,34 @@ class EngineManager:
     def _start(self, engine: str, device: str = "cuda") -> WorkerProcess:
         if device not in DEVICES:
             raise WorkerError(f"Bilinmeyen cihaz: {device}")
-        python = self.python_for(engine)
+        spec = None
+        if self.worker_script == WORKER_SCRIPT and engine not in BUILTIN_ENGINES:
+            from voxforge.models import ModelError, default_registry
+
+            try:
+                launch = (self.registry or default_registry()).launch(engine, device)
+            except ModelError as exc:
+                raise WorkerError(str(exc)) from exc
+            python, spec = launch.python, launch.spec
+        else:
+            python = self.python_for(engine)
         if not Path(python).is_file():
             raise WorkerError(
                 f"{engine} ortamı bulunamadı: {python}. "
                 "Kurulum: scripts/benchmark/setup_env.ps1 (docs/VOICE_QUALITY_BENCHMARK.md)."
             )
+        if device == "cuda" and engine != "mock":
+            try:
+                self.gpu.acquire(self.gpu_wait)
+            except GpuBusy as exc:
+                raise EngineBusy(str(exc)) from exc
+        try:
+            return self._launch(engine, device, Path(python), spec)
+        except BaseException:
+            self.gpu.release()
+            raise
+
+    def _launch(self, engine: str, device: str, python: Path, spec: dict[str, Any] | None) -> WorkerProcess:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.log_dir / f"{engine}.log"
         log_handle = log_path.open("a", encoding="utf-8")
@@ -218,7 +265,7 @@ class EngineManager:
         process = subprocess.Popen(
             [str(python), "-u", str(self.worker_script), "--engine", engine, "--device", device],
             cwd=str(REPO_ROOT),
-            env=worker_env(self.env, device),
+            env={**worker_env(self.env, device), **({"VOXFORGE_MODEL_SPEC": json.dumps(spec)} if spec else {})},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=log_handle,
@@ -228,6 +275,7 @@ class EngineManager:
             bufsize=1,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        bind_to_parent(process)  # uygulama çökerse model süreci de kapanır
         worker = WorkerProcess(engine=engine, process=process, device=device, log_path=log_path)
         threading.Thread(target=_pump, args=(worker, log_handle), daemon=True).start()
         self.started_count += 1
@@ -259,6 +307,7 @@ class EngineManager:
                 worker.process.stdin.close()
             except OSError:
                 pass
+        self.gpu.release()
 
     def _ensure(self, engine: str, device: str = "cuda") -> tuple[WorkerProcess, bool]:
         worker = self._current

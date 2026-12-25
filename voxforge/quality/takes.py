@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from voxforge.playground.rhythm import split_sentences
-from voxforge.quality.checks import CONFIDENCES, VERDICT_LABELS, Finding, _verdict
+from voxforge.quality.checks import CONFIDENCES, VERDICT_LABELS, Finding, final_verdict
 from voxforge.quality.director import QualityDirector
 from voxforge.runs import utc_now_iso, write_json_atomic
 
@@ -37,7 +37,7 @@ MIN_ALTERNATIVES, MAX_ALTERNATIVES = 1, 3
 DEFAULT_ALTERNATIVES = 2
 IDENTITY_DROP = 0.05  # orijinal take'e göre ECAPA düşüşü: kimlik kayması şüphesi
 IDENTITY_DROP_STRONG = 0.10
-VERDICT_ORDER = {"ok": 0, "suspect": 1, "problem": 2, "unchecked": 1}
+VERDICT_ORDER = {"ok": 0, "suspect": 1, "problem": 2, "unchecked": 1, "audio_only": 1}
 
 # recipe + seed -> {"id", "wav", "seed", ...} (Playground: PlaygroundService.generate kaydı)
 Synthesizer = Callable[[dict[str, Any], int], dict[str, Any]]
@@ -237,7 +237,7 @@ def apply_identity_check(report: dict[str, Any], similarity: float | None, origi
     )
     findings = [*report.get("findings", []), {**asdict(finding), "label": finding.label}]
     rebuilt = [Finding(**{k: v for k, v in item.items() if k != "label"}) for item in findings]
-    verdict = _verdict(rebuilt)
+    verdict = final_verdict(rebuilt, bool(report.get("asr_checked")))
     return {**report, "findings": findings, "verdict": verdict, "verdict_label": VERDICT_LABELS[verdict], "retake_recommended": verdict == "problem"}
 
 
@@ -254,7 +254,7 @@ class TakeDirector:
         reference = recipe.get("reference")
         report = self.quality.check(
             Path(take["wav"]), take.get("spoken_text") or group["spoken_text"], take.get("intended_pauses"),
-            Path(reference) if reference else None,
+            Path(reference) if reference else None, language=recipe.get("language") or "tr", join=take.get("join"),
         )
         similarity = report["metrics"].get("similarity")
         original = next((t for t in group["takes"] if t.get("origin") == "original"), None)
@@ -304,6 +304,7 @@ def take_from_record(record: dict[str, Any], origin: str) -> dict[str, Any]:
         },
         "spoken_text": record.get("spoken_text"),
         "intended_pauses": (record.get("join") or {}).get("pauses"),
+        "join": record.get("join"),
         "timing": {k: (record.get("timing") or {}).get(k) for k in ("generation_seconds", "audio_seconds", "rtf")},
         "vram_peak_mb": (record.get("vram") or {}).get("generation_peak_mb"),
         "created_at": record.get("created_at"),

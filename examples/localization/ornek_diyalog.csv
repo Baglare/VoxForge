@@ -1,0 +1,9 @@
+﻿key,namespace,line_id,variant,character_id,context,emotion,target_duration_ms,text_en,spoken_en,text_tr,spoken_tr
+Dock/Greeting,Mission01,m01_001,,pilot,"Night shift, first call. She has not slept.",calm,,The harbour is quiet tonight. Too quiet.,,Liman bu gece sessiz. Fazla sessiz.,
+Dock/Order,Mission01,m01_002,,dispatcher,Radio call from the switchboard.,serious,,"Courier seven, pick up the red crate at 21:40.",,"Kurye yedi, kırmızı sandığı 21:40'ta al.",
+Dock/Refuse,Mission01,m01_003,,pilot,She knows the crate is empty.,irony,,"Of course. The empty red crate, right?",,"Tabii. Şu boş kırmızı sandık, değil mi?",
+Storm/Warning,Mission01,m01_004,,dispatcher,Wind is rising.,tension,,"Turn back now, the bridge is closing.",,"Hemen dön, köprü kapanıyor.",
+Storm/Answer,Mission01,m01_005,,pilot,,anger,,I can still make it. Keep the light on!,,Hâlâ yetişebilirim. Işığı açık tut!,
+Storm/Light,Mission01,m01_006,,keeper,First line of the lighthouse keeper.,fear,,The lamp will hold for three more minutes.,,Fener üç dakika daha dayanır.,
+End/Arrival,Mission01,m01_007,,keeper,,calm,,You are the first one who came back.,,Geri dönen ilk kişi sensin.,
+End/Close,Mission01,m01_008,,dispatcher,Last line of the mission.,neutral,,Delivery confirmed. Get some sleep.,,Teslimat tamam. Biraz uyu.,

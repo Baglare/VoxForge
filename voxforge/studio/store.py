@@ -8,8 +8,10 @@ existing database is copied to ``project.sqlite.bak-v<old>`` before migrating.
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
-from contextlib import contextmanager
+import time
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterator
 
@@ -123,8 +125,163 @@ MIGRATIONS: dict[int, str] = {
     );
     CREATE INDEX segment_mix_stack ON segment_mix(segment_id, id);
     """,
+    # v8 (VF-025): per-line language; NULL = project language, so existing cache keys stay valid.
+    8: """
+    ALTER TABLE segment ADD COLUMN language TEXT;
+    """,
+    # v9 (VF-027): game lines live on ordinary segments, so queue, takes and backup stay shared.
+    # segment.style is a line's own spoken-style instruction (NULL = the voice's preset).
+    9: """
+    ALTER TABLE project ADD COLUMN kind TEXT NOT NULL DEFAULT 'book';
+    ALTER TABLE segment ADD COLUMN style TEXT;
+    CREATE TABLE line_character (
+        id TEXT PRIMARY KEY,
+        voice_key TEXT REFERENCES voice(key)
+    );
+    CREATE TABLE line (
+        segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        line_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        variant TEXT NOT NULL DEFAULT '',
+        character_id TEXT NOT NULL REFERENCES line_character(id),
+        emotion TEXT NOT NULL DEFAULT '',
+        delivery_hint TEXT NOT NULL DEFAULT '',
+        target_duration_ms INTEGER,
+        device_preset TEXT NOT NULL DEFAULT 'clean',
+        approved_sha256 TEXT,
+        approved_at TEXT
+    );
+    CREATE UNIQUE INDEX line_identity ON line(line_id COLLATE NOCASE, language, variant COLLATE NOCASE);
+    CREATE TABLE effect_preset (
+        key TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        chain_json TEXT NOT NULL
+    );
+    CREATE TABLE derivative (
+        id INTEGER PRIMARY KEY,
+        source_sha256 TEXT NOT NULL,
+        chain_hash TEXT NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        report_json TEXT NOT NULL,
+        UNIQUE (source_sha256, chain_hash)
+    );
+    """,
+    # v10 (VF-028): direction plan per segment. source_sha256 ties an entry to the text it was made for;
+    # direction_log holds before/after states for undo and redo.
+    10: """
+    ALTER TABLE segment ADD COLUMN split_from INTEGER;
+    CREATE TABLE direction (
+        segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        entry_json TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('suggested', 'approved', 'rejected')),
+        source_sha256 TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE direction_log (
+        id INTEGER PRIMARY KEY,
+        label TEXT NOT NULL,
+        before_json TEXT NOT NULL,
+        after_json TEXT NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    """,
+    # v11 (VF-029): non-destructive edit list, the user's own audio layers and dubbing slots.
+    11: """
+    CREATE TABLE edl (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+    CREATE TABLE edl_log (
+        id INTEGER PRIMARY KEY,
+        label TEXT NOT NULL,
+        before_json TEXT NOT NULL,
+        after_json TEXT NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE media (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        seconds REAL NOT NULL,
+        permission TEXT NOT NULL,
+        origin_path TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE slot (
+        segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        original_text TEXT NOT NULL,
+        original_language TEXT NOT NULL,
+        translated INTEGER NOT NULL DEFAULT 0
+    );
+    """,
+    # v12 (VF-032/033): localization table (text master, separate from the audio lines), versioned
+    # builds, measured acoustics per WAV and the listener's acceptance of book lines.
+    12: """
+    ALTER TABLE project ADD COLUMN export_dir TEXT;
+    CREATE TABLE loc_entry (
+        id INTEGER PRIMARY KEY,
+        line_id TEXT NOT NULL,
+        variant TEXT NOT NULL DEFAULT '',
+        namespace TEXT NOT NULL DEFAULT '',
+        string_key TEXT NOT NULL,
+        character_id TEXT NOT NULL DEFAULT '',
+        source_language TEXT NOT NULL,
+        source_text TEXT NOT NULL,
+        context TEXT NOT NULL DEFAULT '',
+        emotion TEXT NOT NULL DEFAULT '',
+        target_duration_ms INTEGER,
+        removed_at TEXT,
+        updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX loc_identity ON loc_entry(line_id COLLATE NOCASE, variant COLLATE NOCASE);
+    CREATE TABLE loc_text (
+        entry_id INTEGER NOT NULL REFERENCES loc_entry(id) ON DELETE CASCADE,
+        language TEXT NOT NULL,
+        text TEXT NOT NULL,
+        spoken_text TEXT NOT NULL DEFAULT '',
+        source_sha256 TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (entry_id, language)
+    );
+    CREATE TABLE build (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('final', 'trial')),
+        label TEXT NOT NULL DEFAULT '',
+        manifest_sha256 TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE acoustic (
+        sha256 TEXT PRIMARY KEY,
+        version TEXT NOT NULL,
+        metrics_json TEXT NOT NULL
+    );
+    CREATE TABLE acceptance (
+        segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
 }
 SCHEMA_VERSION = max(MIGRATIONS)
+
+
+def stored_version(folder: Path) -> int:
+    """Schema version on disk, read without migrating anything."""
+    with closing(sqlite3.connect((Path(folder) / DB_FILENAME).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        return int(db.execute("PRAGMA user_version").fetchone()[0])
+
+
+def backups(folder: Path) -> list[tuple[int, Path]]:
+    """``(old version, file)`` of the copies made before a schema change, newest version first."""
+    prefix = f"{DB_FILENAME}.bak-v"
+    found = [(int(path.name[len(prefix):]), path) for path in Path(folder).glob(prefix + "*") if path.name[len(prefix):].isdigit()]
+    return sorted(found, reverse=True)
 
 
 class ProjectStore:
@@ -181,6 +338,24 @@ class ProjectStore:
                 destination.close()
         os.replace(temporary, target)
         return target
+
+    def roll_back(self, version: int) -> Path:
+        """Put the copy made before the upgrade back; the current database is set aside, not deleted."""
+        source = self.db_path.with_name(f"{DB_FILENAME}.bak-v{version}")
+        if not source.is_file():
+            raise FileNotFoundError(f"v{version} yedeği yok.")
+        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA quick_check").fetchone()[0] != "ok" or db.execute("PRAGMA user_version").fetchone()[0] != version:
+                raise ValueError("Yedek veritabanı okunamadı; hiçbir şey değişmedi.")
+        aside = self.db_path.with_name(f"{DB_FILENAME}.v{self.schema_version()}-{time.strftime('%Y%m%d-%H%M%S')}")
+        self.backup_to(aside)
+        with self.connect() as db:  # WAL dosyaları yanlış veritabanına uygulanmasın
+            if db.execute("PRAGMA journal_mode = DELETE").fetchone()[0] != "delete":
+                raise sqlite3.OperationalError("Proje başka bir pencerede açık.")
+        temporary = self.db_path.with_name(DB_FILENAME + ".partial")
+        shutil.copyfile(source, temporary)
+        os.replace(temporary, self.db_path)
+        return aside
 
     def _migrate(self) -> None:
         existed = self.db_path.is_file()

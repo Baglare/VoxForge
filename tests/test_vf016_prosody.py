@@ -182,11 +182,12 @@ class ServiceAndScenesTest(unittest.TestCase):
         self.assertEqual((applied["cfg_value"], applied["inference_timesteps"]), (2.4, 12))
         self.assertNotIn("(", record["spoken_text"])  # seslendirilen metin değişmedi
         self.assertEqual(record["chunks"], 2)
-        self.assertEqual(record["join"], {"pauses": [0.45], "trim": True})
+        # VF-025: eklenen duraklamanın yeri de kayıtta durur, kalite denetimi onu hata saymaz
+        self.assertEqual(record["join"], {"pauses": [0.45], "trim": True, "spans": [[0.24, 0.69]], "boundaries": ["sentence"]})
         self.assertEqual(record["settings"]["preset"], "yavas-anlatici")
         default = self.service.generate("Bir. İki cümle.", "voxcpm2", None, reference=self.reference)
         self.assertEqual(default["settings"]["applied"], {})  # varsayılan istek değişmedi
-        self.assertEqual(default["join"], {"pauses": None, "trim": False})
+        self.assertEqual(default["join"], {"pauses": None, "trim": False, "spans": [], "boundaries": []})
         with self.assertRaisesRegex(PlaygroundError, "Ultimate"):
             self.service.generate("Evet.", "voxcpm2-ultimate", None, reference=self.reference, reference_text="Merhaba.", controls=controls)
         with self.assertRaisesRegex(PlaygroundError, "geçerli değil"):

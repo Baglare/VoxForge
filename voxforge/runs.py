@@ -42,7 +42,7 @@ def new_run_id(now: datetime | None = None) -> str:
 def write_json_atomic(path: Path, payload: dict[str, Any]) -> Path:
     """Write JSON via ``.partial`` + ``os.replace`` so readers never see half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_name(path.name + ".partial")
+    temporary_path = path.with_name(f"{path.name}.{secrets.token_hex(4)}.partial")
     try:
         temporary_path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2),

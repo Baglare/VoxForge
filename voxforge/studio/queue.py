@@ -21,6 +21,7 @@ from voxforge.engines.base import SynthesisRequest, TTSEngine
 from voxforge.generation import synthesize_text
 from voxforge.playground.adapter import WorkerEngineAdapter
 from voxforge.playground.service import DEFAULT_SEED
+from voxforge.playground.workers import EngineBusy
 from voxforge.quality.director import QualityDirector
 from voxforge.studio.project import HEARTBEAT_SECONDS, StudioProject, file_sha256
 
@@ -83,7 +84,7 @@ def process_job(
         return "done" if owned else "lost"
 
     settings = project.settings
-    reference, preset = project.synthesis_voice(job.get("voice_id"), settings=settings)
+    reference, preset = project.synthesis_voice(job.get("voice_id"), settings=settings, style=job.get("style"))
     audio_dir = project.store.audio_dir
     # Her deneme kendi gecici klasorune ve kendi son dosyasina yazar: kurtarilan is ayni job id ile
     # yeniden alindigindan, kiralamasi dusmus eski worker ile yeni worker hicbir yolu paylasmaz.
@@ -95,9 +96,10 @@ def process_job(
         with _Heartbeat(project, job):
             metadata = None
             pauses = None
+            language = job.get("language") or settings.language
             if isinstance(engine, WorkerEngineAdapter):
                 synthesis = engine.synthesize(
-                    SynthesisRequest(job["spoken_text"], temp_dir / "segment.wav", settings.language,
+                    SynthesisRequest(job["spoken_text"], temp_dir / "segment.wav", language,
                                      reference_path, preset),
                     seed=DEFAULT_SEED if seed is None else seed,
                     max_chars=settings.max_chars,
@@ -117,11 +119,13 @@ def process_job(
                     output_stem="segment",
                     reference_path=reference_path,
                     preset=preset,
-                    language=settings.language,
+                    language=language,
                     max_chars=settings.max_chars,
                 )
                 output = result["final_output_path"]
-            report = quality.check(output, job["spoken_text"], pauses, reference_path) if quality else None
+            report = quality.check(
+                output, job["spoken_text"], pauses, reference_path, language=language, join=(metadata or {}).get("join"),
+            ) if quality else None
             if report is not None:
                 report["wav"] = str(final_path)
             quality_json = json.dumps(report, ensure_ascii=False) if report is not None else None
@@ -136,6 +140,9 @@ def process_job(
             final_path.unlink(missing_ok=True)  # sahipsiz deneme dosyasi; kayitli artefakt baska dosyada
             return "lost"
         return "done"
+    except EngineBusy:
+        project.requeue_job(job)  # satırda sorun yok; kuyruk ekran kartı boşalınca sürer
+        raise
     except Exception as exc:  # noqa: BLE001 - every engine error must become a failed job
         final_path.unlink(missing_ok=True)
         failed = project.finish_job(job, "failed", f"{type(exc).__name__}: {exc}")
@@ -206,6 +213,8 @@ class StudioWorker:
                 self.project, self.engine, stop_event=self.stop_event, quality=self.quality, chapter_id=self.chapter_id,
                 job_id=self.job_id,
             )
+        except EngineBusy as exc:
+            self.last_error = str(exc)
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"{type(exc).__name__}: {exc}"
 

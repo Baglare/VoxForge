@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import io
+import os
 import posixpath
 import re
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from html.entities import html5
@@ -13,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 from xml.parsers.expat import errors as xml_errors
 from zipfile import BadZipFile, ZipFile
 
-FORMATS = (".txt", ".docx", ".epub")
+FORMATS = (".txt", ".docx", ".epub", ".pdf")
 MAX_DOCUMENT_BYTES = 32 * 1024**2
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 CHAPTER_LABEL = r"(?:bölüm|chapter|kısım|part)"
@@ -39,6 +42,7 @@ class Book:
     extension: str
     original: bytes
     chapters: tuple[Chapter, ...]
+    warnings: tuple[str, ...] = ()
 
 
 def _chapters(blocks: list[tuple[bool, str]], fallback: str, separator: str) -> list[Chapter]:
@@ -177,17 +181,72 @@ def _epub(archive: ZipFile, fallback: str) -> list[Chapter]:
     return result
 
 
+def pdf_tool() -> str | None:
+    """A local ``pdftotext``; Git for Windows ships one outside PATH."""
+    bundled = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "mingw64" / "bin" / "pdftotext.exe"
+    return shutil.which("pdftotext") or (str(bundled) if bundled.is_file() else None)
+
+
+def _pdf(path: Path) -> tuple[list[Chapter], list[str]]:
+    """Text layer only. Scanned pages and lost layout are reported, never guessed."""
+    tool = pdf_tool()
+    if tool is None:
+        raise ValueError("PDF metnini okumak için pdftotext gerekli. Metni TXT, DOCX veya EPUB olarak verin.")
+    try:
+        result = subprocess.run(
+            [tool, "-enc", "UTF-8", "-eol", "unix", str(path.resolve()), "-"], capture_output=True, timeout=120, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"PDF okunamadı: {exc}") from exc
+    if result.returncode:
+        raise ValueError("PDF okunamadı; dosya bozuk veya parola korumalı olabilir.")
+    pages = result.stdout.decode("utf-8", "replace").split("\f")
+    pages = pages[:-1] if pages and not pages[-1].strip() else pages
+    empty = [number for number, page in enumerate(pages, start=1) if not page.strip()]
+    if len(empty) == len(pages):
+        raise ValueError("PDF'te metin katmanı yok; taranmış olabilir. Görüntüden metin okuma (OCR) desteklenmiyor.")
+    blocks: list[str] = []
+    numbers = 0
+    for page in pages:
+        first = True
+        for block in re.split(r"\n\s*\n", page.strip()):
+            lines = [line.strip() for line in block.split("\n") if line.strip()]
+            if not lines:
+                continue
+            if len(lines) == 1 and re.fullmatch(r"[-–\s]*\d{1,4}[-–\s]*", lines[0]):
+                numbers += 1
+                continue
+            text = lines[0]
+            for line in lines[1:]:
+                text = text[:-1] + line if re.search(r"[a-zçğıöşü]-$", text) and line[:1].islower() else f"{text} {line}"
+            if first and blocks and re.search(r"[a-zçğıöşü,;-]$", blocks[-1]) and text[:1].islower():
+                blocks[-1] = blocks[-1][:-1] + text if blocks[-1].endswith("-") else f"{blocks[-1]} {text}"
+            else:
+                blocks.append(text)
+            first = False
+    warnings = ["PDF düzeni metne çevrildi. Sütun, dipnot ve üst bilgi sırası karışabilir; üretimden önce metni okuyun."]
+    if empty:
+        warnings.append(f"Metin katmanı olmayan sayfalar atlandı: {', '.join(map(str, empty[:12]))}{' …' if len(empty) > 12 else ''}")
+    if numbers:
+        warnings.append(f"{numbers} sayfa numarası okunacak metne alınmadı.")
+    return _chapters([(HEADING.fullmatch(block) is not None, block) for block in blocks], path.stem, "\n\n"), warnings
+
+
 def read_book(path: Path) -> Book:
     path = Path(path)
     extension = path.suffix.lower()
     if extension not in FORMATS:
-        raise ValueError("TXT, DOCX veya EPUB dosyası seçin.")
+        raise ValueError("TXT, DOCX, EPUB veya PDF dosyası seçin.")
     with path.open("rb") as handle:
         original = handle.read(MAX_DOCUMENT_BYTES + 1)
     if len(original) > MAX_DOCUMENT_BYTES:
         raise ValueError("Kaynak dosya 32 MiB sınırını aşıyor.")
+    warnings: list[str] = []
     try:
-        if extension == ".txt":
+        if extension == ".pdf":
+            chapters, warnings = _pdf(path)
+        elif extension == ".txt":
             encoding = "utf-16" if original.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             text = original.decode(encoding)
             if "\x00" in text:
@@ -203,4 +262,4 @@ def read_book(path: Path) -> Book:
         raise ValueError(f"{extension.upper()} belgesi okunamadı: {exc}") from exc
     if not chapters:
         raise ValueError("Belgede seslendirilecek metin bulunamadı.")
-    return Book(extension, original, tuple(chapters))
+    return Book(extension, original, tuple(chapters), tuple(warnings))

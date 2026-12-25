@@ -27,15 +27,16 @@ from contextlib import closing
 from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 from zipfile import BadZipFile
 
 from scripts.audio_concat_utils import concatenate_wavs
-from voxforge.engines import TTSEngine, engine_spec
+from voxforge.engines import TTSEngine, engine_spec, is_voxcpm
+from voxforge.models import ModelError
 from voxforge.playground.adapter import WorkerEngineAdapter, worker_engine_spec
 from voxforge.playground.audio_join import read_part, render_gain
 from voxforge.playground.prosody import ControlError, VoxControls
-from voxforge.playground.service import DEFAULT_SEED, VARIANTS
+from voxforge.playground.service import DEFAULT_SEED, VARIANTS, get_variant
 from voxforge.playground.workers import EngineManager, WorkerError
 from voxforge.quality.director import QualityDirector
 from voxforge.runs import utc_now_iso
@@ -44,9 +45,11 @@ from voxforge.studio.book import read_book
 from voxforge.studio.design import DesignLibrary
 from voxforge.studio.project import ProjectSettings, StudioProject, file_sha256
 from voxforge.studio.queue import StudioWorker
-from voxforge.studio.store import DB_FILENAME
-from voxforge.text import LexiconEntry
+from voxforge.studio.timeline import edits
+from voxforge.studio.store import DB_FILENAME, SCHEMA_VERSION, backups, stored_version
+from voxforge.text import LANGUAGES, LanguageError, LexiconEntry, validate_language
 from voxforge.text.dialogue import dialogue_hint, speaker_label
+from voxforge.text.semantic import MODES as SEGMENTATIONS
 
 REFERENCE_FILENAME = "reference.wav"
 EXPORTS_DIRNAME = "exports"
@@ -68,6 +71,10 @@ class StudioError(Exception):
     """User-facing error with a plain Turkish message."""
 
 
+class UpgradeNeeded(StudioError):
+    """The project is older than this VoxForge and the user has not agreed to migrate it yet."""
+
+
 def slugify(name: str) -> str:
     text = unicodedata.normalize("NFKD", name.translate(_TR_ASCII)).encode("ascii", "ignore").decode()
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48]
@@ -75,9 +82,13 @@ def slugify(name: str) -> str:
 
 
 def parse_lexicon(text: str) -> list[LexiconEntry]:
-    """One entry per line: ``kelime = okunuş``. Lines starting with ``#`` are ignored."""
+    """One entry per line: ``kelime = okunuş``. Lines starting with ``#`` are ignored.
+
+    ``[en] kelime = okunuş`` applies only to lines in that language, ``[ses:anahtar]`` only to
+    lines read by that project voice.
+    """
     entries: list[LexiconEntry] = []
-    seen: set[tuple[str, bool]] = set()
+    seen: set[tuple[str, bool, str, str]] = set()
     for number, raw in enumerate((text or "").splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -85,6 +96,15 @@ def parse_lexicon(text: str) -> list[LexiconEntry]:
         if "=" not in line:
             raise StudioError(f"Sözlük satırı {number}: 'kelime = okunuş' biçiminde olmalı.")
         word, spoken = (part.strip() for part in line.split("=", 1))
+        language = voice = ""
+        while tag := re.match(r"\[(?:ses:([\w:.-]+)|([A-Za-z-]+))\]\s*", word):
+            word = word[tag.end():]
+            if tag.group(1):
+                voice = tag.group(1)
+                continue
+            language = tag.group(2).lower()
+            if language not in LANGUAGES:
+                raise StudioError(f"Sözlük satırı {number}: bilinmeyen dil [{language}].")
         mode = word[:1]
         if mode in ("!", "~"):
             word = word[1:].strip()
@@ -92,12 +112,20 @@ def parse_lexicon(text: str) -> list[LexiconEntry]:
         if not word or not spoken:
             raise StudioError(f"Sözlük satırı {number}: kelime ve okunuş boş olamaz.")
         exact = mode == "!" or (mode != "~" and word != word.lower())
-        key = (word if exact else word.casefold(), exact)
+        key = (word if exact else word.casefold(), exact, language, voice)
         if key in seen:
             raise StudioError(f"Sözlük satırı {number}: yinelenen giriş: {word}")
         seen.add(key)
-        entries.append(LexiconEntry(word=word, spoken=spoken, case_sensitive=exact))
+        entries.append(LexiconEntry(word=word, spoken=spoken, case_sensitive=exact, language=language, voice=voice))
     return entries
+
+
+def format_lexicon(entries: Iterable[LexiconEntry]) -> str:
+    """The text ``parse_lexicon`` reads back unchanged."""
+    return "\n".join(
+        f"{f'[{entry.language}] ' if entry.language else ''}{f'[ses:{entry.voice}] ' if entry.voice else ''}{'!' if entry.case_sensitive else '~'} {entry.word} = {entry.spoken}"
+        for entry in entries
+    )
 
 
 def _wav_seconds(path: Path) -> float:
@@ -115,13 +143,17 @@ class StudioService:
         self.engine_provider = engine_provider
         self.manager = manager
         self.quality = quality
+        self.confirm_upgrades = False  # masaüstü ve otomasyon: eski proje sorulmadan yükseltilmez
         self._projects: dict[str, StudioProject] = {}
         self._workers: dict[str, StudioWorker] = {}
         self._lock = threading.Lock()
 
     def _engine_spec(self, engine_id: str | None = None) -> dict[str, Any]:
         if self.manager is not None:
-            return worker_engine_spec(engine_id or "voxcpm2", self.manager.env)
+            try:
+                return worker_engine_spec(engine_id or "voxcpm2", self.manager.env, getattr(self.manager, "registry", None))
+            except ModelError as exc:
+                raise StudioError(str(exc)) from exc
         spec = engine_spec()
         if engine_id is not None and engine_id != spec["engine_id"]:
             raise StudioError(f"Bu oturum {spec['engine_id']} kullanıyor. {engine_id} için Playground'da Studio'yu açın.")
@@ -160,8 +192,54 @@ class StudioService:
                 folder = self.project_dir(slug)
                 if not (folder / DB_FILENAME).is_file():
                     raise StudioError("Proje bulunamadı.")
+                if self.confirm_upgrades and 0 < stored_version(folder) < SCHEMA_VERSION:
+                    raise UpgradeNeeded("Bu proje eski bir VoxForge sürümünden. Açmadan önce yükseltme onayı gerekiyor.")
                 self._projects[slug] = StudioProject.open(folder)
             return self._projects[slug]
+
+    def upgrade_info(self, slug: str) -> dict[str, Any]:
+        """What an upgrade would do and where the way back is. Only reads."""
+        folder = self.project_dir(slug)
+        if not (folder / DB_FILENAME).is_file():
+            raise StudioError("Proje bulunamadı.")
+        try:
+            version = stored_version(folder)
+        except sqlite3.Error as exc:
+            raise StudioError(f"Proje veritabanı okunamadı: {exc}") from exc
+        return {
+            "slug": slug, "version": version, "target": SCHEMA_VERSION, "needed": 0 < version < SCHEMA_VERSION, "newer": version > SCHEMA_VERSION,
+            "folder": str(folder), "backup": f"{DB_FILENAME}.bak-v{version}", "database_bytes": (folder / DB_FILENAME).stat().st_size,
+            "backups": [{"version": number, "name": path.name, "bytes": path.stat().st_size, "made_at": path.stat().st_mtime} for number, path in backups(folder)],
+        }
+
+    def upgrade(self, slug: str) -> dict[str, Any]:
+        """The user agreed: copy the database next to itself, then migrate."""
+        folder = self.project_dir(slug)
+        if not self.upgrade_info(slug)["needed"]:
+            return self.upgrade_info(slug)
+        try:
+            with self._lock:
+                self._projects[slug] = StudioProject.open(folder)
+        except (OSError, sqlite3.Error, RuntimeError) as exc:
+            raise StudioError(f"Yükseltilemedi, proje eski hâlinde duruyor: {exc}") from exc
+        return self.upgrade_info(slug)
+
+    def roll_back(self, slug: str, version: int) -> dict[str, Any]:
+        """Return to the database from before an upgrade, for use with the older VoxForge."""
+        if self.is_running(slug):
+            raise StudioError("Önce üretimi durdurun.")
+        folder = self.project_dir(slug)
+        if version not in {number for number, _ in backups(folder)}:
+            raise StudioError("Bu sürümün yedeği yok.")
+        if stored_version(folder) <= version:
+            raise StudioError("Proje zaten bu sürümde.")
+        with self._lock:
+            store = self._projects.pop(slug, None)
+            try:
+                aside = (store or StudioProject.open(folder)).store.roll_back(version)
+            except (OSError, ValueError, sqlite3.Error, RuntimeError) as exc:
+                raise StudioError(f"Geri dönülemedi: {exc}") from exc
+        return {**self.upgrade_info(slug), "set_aside": aside.name}
 
     def create(
         self,
@@ -173,15 +251,20 @@ class StudioService:
         *,
         engine_id: str | None = None,
         document: Path | None = None,
+        language: str = "tr",
+        segmentation: str = "classic",
     ) -> str:
         name = (name or "").strip()
         if not name:
             raise StudioError("Proje adı gerekli.")
+        if segmentation not in SEGMENTATIONS:
+            raise StudioError("Bilinmeyen bölme yöntemi.")
         if document is not None and (text or "").strip():
             raise StudioError("Bir kaynak seçin: metin alanı veya dosya.")
         if document is None and not (text or "").strip():
             raise StudioError("Metin boş olamaz.")
         spec = self._engine_spec(engine_id)
+        self._validate_language(spec, language)
         if spec["needs_reference"] and (reference is None or not Path(reference).is_file()):
             raise StudioError(f"{spec['engine_id']} motoru referans ses gerektirir; profil seçin veya ses yükleyin.")
         entries = parse_lexicon(lexicon_text)
@@ -206,7 +289,9 @@ class StudioService:
                 model_id=spec["model_id"],
                 reference_path=str(reference_path) if reference_path else None,
                 preset=dict(preset or {}) if spec["supports_presets"] else {},
-                max_chars=VARIANTS[spec["engine_id"]].max_chars,
+                language=language,
+                max_chars=get_variant(spec["engine_id"], getattr(self.manager, "registry", None)).max_chars,
+                segmentation=segmentation,
             )
             if book:
                 (folder / f"source{book.extension}").write_bytes(book.original)
@@ -247,7 +332,8 @@ class StudioService:
             self.root.mkdir(parents=True, exist_ok=True)
             restore_project(bundle, self.project_dir(slug), name.strip())
         except (OSError, ValueError, sqlite3.Error, BadZipFile, RuntimeError, TypeError, AttributeError) as exc:
-            raise StudioError(f"Yedek geri yüklenemedi: {exc}") from exc
+            why = "seçtiğiniz dosya bir VoxForge yedeği (ZIP) değil." if isinstance(exc, BadZipFile) else exc
+            raise StudioError(f"Yedek geri yüklenemedi: {why}") from exc
         return slug
 
     # ---- segments ----------------------------------------------------
@@ -258,10 +344,7 @@ class StudioService:
         return self.open(slug).chapters()
 
     def lexicon_text(self, slug: str) -> str:
-        return "\n".join(
-            f"{'!' if entry.case_sensitive else '~'} {entry.word} = {entry.spoken}"
-            for entry in self.open(slug).settings.lexicon_entries()
-        )
+        return format_lexicon(self.open(slug).settings.lexicon_entries())
 
     def update_lexicon(self, slug: str, text: str) -> int:
         project = self.open(slug)
@@ -288,6 +371,10 @@ class StudioService:
         except ValueError as exc:
             raise StudioError(str(exc)) from exc
 
+    def _quality_for(self, project: StudioProject) -> Any:
+        """The test voice only beeps: measure its sound, but never load the recogniser for it."""
+        return QualityDirector(None) if self.quality and project.settings.engine_id == "mock" else self.quality
+
     def check_take(self, slug: str, segment_id: int, cache_key: str, take_id: int) -> None:
         project = self.open(slug)
         item = self.take_view(slug, segment_id)
@@ -298,12 +385,15 @@ class StudioService:
             raise StudioError("Denetlenecek take bulunamadı.")
         path = Path(take["path"])
         reference, _ = project.synthesis_voice(item["voice_id"])
-        director = self.quality or QualityDirector(None)
+        director = self._quality_for(project) or QualityDirector(None)
         pauses = (take["synthesis"].get("join") or {}).get("pauses")
         try:
             if file_sha256(path) != take["sha256"]:
                 raise ValueError("Take'in WAV dosyası değişmiş.")
-            report = director.check(path, item["spoken_text"], pauses, Path(reference) if reference else None)
+            report = director.check(
+                path, item["spoken_text"], pauses, Path(reference) if reference else None,
+                language=item["language"], join=take["synthesis"].get("join"),
+            )
             project.save_quality(item, take, report)
         except (OSError, ValueError) as exc:
             raise StudioError(str(exc)) from exc
@@ -315,6 +405,25 @@ class StudioService:
             self.open(slug).update_segment_text(segment_id, text)
         except ValueError as exc:
             raise StudioError(str(exc)) from exc
+
+    @staticmethod
+    def _validate_language(spec: dict[str, Any], language: str) -> None:
+        try:
+            validate_language(language)
+        except LanguageError as exc:
+            raise StudioError(str(exc)) from exc
+        if language not in spec["languages"]:
+            raise StudioError(f"{spec['engine_id']} bu dili desteklemiyor: {LANGUAGES[language]}.")
+
+    def set_language(self, slug: str, segment_ids: list[int], language: str | None) -> int:
+        """Language override of selected lines; ``None``/"" returns them to the project language."""
+        project = self.open(slug)
+        if language:
+            self._validate_language(self._engine_spec(project.settings.engine_id), language)
+        try:
+            return project.set_language(segment_ids, language or None)
+        except KeyError as exc:
+            raise StudioError("Segment bulunamadı.") from exc
 
     def set_spoken(self, slug: str, segment_id: int, spoken: str) -> None:
         try:
@@ -386,6 +495,36 @@ class StudioService:
             raise StudioError("Tasarım, aynı VoxCPM2 model revizyonunu kullanan bir projeye atanabilir.")
         return self.add_voice(slug, name.strip() or version["name"], version["wav"], preset, design_version=version_id)
 
+    def create_line_project(
+        self, name: str, kind: str, *, engine_id: str | None = None, language: str = "tr",
+        preset: dict[str, Any] | None = None, lexicon_text: str = "",
+    ) -> str:
+        """Empty project whose segments come from an import (game lines, dubbing slots)."""
+        name = (name or "").strip()
+        if not name:
+            raise StudioError("Proje adı gerekli.")
+        spec = self._engine_spec(engine_id)
+        self._validate_language(spec, language)
+        entries = parse_lexicon(lexicon_text)
+        base = slugify(name)
+        slug, counter = base, 2
+        while (self.root / slug).exists():
+            slug, counter = f"{base}-{counter}", counter + 1
+        folder = self.project_dir(slug)
+        folder.mkdir(parents=True)
+        try:
+            project = StudioProject.create(folder, name, "", ProjectSettings(
+                engine_id=spec["engine_id"], model_id=spec["model_id"], language=language,
+                preset=dict(preset or {}) if spec["supports_presets"] else {},
+                max_chars=get_variant(spec["engine_id"], getattr(self.manager, "registry", None)).max_chars,
+            ), entries, kind=kind)
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)  # yalnız bu çağrının az önce açtığı klasör
+            raise
+        with self._lock:
+            self._projects[slug] = project
+        return slug
+
     def add_voice(
         self,
         slug: str,
@@ -400,7 +539,9 @@ class StudioService:
         name = (name or "").strip()
         if not name:
             raise StudioError("Karakter adı gerekli.")
-        spec = worker_engine_spec(project.settings.engine_id)
+        spec = self._engine_spec(project.settings.engine_id)
+        if not spec["needs_reference"] and spec["engine_id"] != "mock":
+            raise StudioError(f"{spec['engine_id']} tek sesli bir motor; karakterlere ayrı ses verilemez.")
         if spec["needs_reference"] and (reference is None or not Path(reference).is_file()):
             raise StudioError(f"{spec['engine_id']} motorunda her karakter için referans ses gerekir.")
         existing = project.voices()
@@ -526,6 +667,34 @@ class StudioService:
                 project.resume_takes(chapter_id=chapter_id)
             return self._start_worker(slug, project, chapter_id=chapter_id)
 
+    def start_segments(self, slug: str, segment_ids: list[int]) -> int:
+        """Queue the selected lines (failed ones are retried); jobs already waiting run as well."""
+        project = self.open(slug)
+        with self._lock:
+            self._validate_engine(project)
+            queued = project.enqueue_missing(segment_ids)
+            if self.is_running(slug):
+                return queued  # açık worker yeni işleri de alır; o arada kapandıysa "devam et" sürdürür
+            return self._start_worker(slug, project)
+
+    def pause(self, slug: str) -> int:
+        """Finish the current line and keep the rest queued; returns the waiting count."""
+        project = self.open(slug)
+        worker = self._workers.get(slug)
+        if worker:
+            worker.stop_event.set()
+        return project.queued_job_count(include_takes=self.manager is not None)
+
+    def resume(self, slug: str) -> int:
+        """Continue the queue left by ``pause`` or by a crash."""
+        project = self.open(slug)
+        self.wait(slug, 0)
+        with self._lock:
+            if self.is_running(slug):
+                raise StudioError("Son satır bitiyor. Birkaç saniye sonra yeniden deneyin.")
+            self._validate_engine(project)
+            return self._start_worker(slug, project)
+
     def start_segment(self, slug: str, segment_id: int) -> int:
         """Queue a missing or changed selected sentence without draining other jobs."""
         project = self.open(slug)
@@ -583,7 +752,7 @@ class StudioService:
                 assert self.engine_provider is not None
                 engine = self.engine_provider()
             worker = StudioWorker(
-                project, engine, self.quality, chapter_id=chapter_id, job_id=job_id,
+                project, engine, self._quality_for(project), chapter_id=chapter_id, job_id=job_id,
             )
             self._workers[slug] = worker
             worker.start()
@@ -615,7 +784,7 @@ class StudioService:
         if current["pause_s"] is not None:
             return current["pause_s"]
         preset = current["preset"]
-        if engine_id != "voxcpm2" or preset.get("pacing") != "narration":
+        if not is_voxcpm(engine_id) or preset.get("pacing") != "narration":
             return 0.0
         try:
             controls = VoxControls.from_dict(preset)
@@ -679,6 +848,8 @@ class StudioService:
             raise StudioError("Çıktı biçimi WAV veya MP3 olmalı.")
         project = self.open(slug)
         self._validate_chapter(project, chapter_id)
+        if any(not key.startswith("slot:") for key in edits(project)):
+            return self._export_edited(slug, project, chapter_id, audio_format)
         segments = project.segments(chapter_id=chapter_id)
         missing = [str(item["ord"] + 1) for item in segments if item["state"] != "done"]
         if missing:
@@ -710,6 +881,15 @@ class StudioService:
         else:
             write(paths, target, pauses)
         return target, warnings
+
+    def _export_edited(self, slug: str, project: StudioProject, chapter_id: int | None, audio_format: str) -> tuple[Path, list[str]]:
+        """Projects with timeline edits use the timeline's own renderer, so no edit is lost here."""
+        from voxforge.studio.editor import Editor
+
+        result = Editor(self).render(slug, chapter_id=chapter_id, audio_format=audio_format)
+        return Path(result["path"]), [
+            *result["warnings"], *(f"Seviye artışı tepe korumasıyla sınırlandı: istenen {x['requested_db']:+.2f}, uygulanan {x['applied_db']:+.2f} dB." for x in result["limited"]),
+        ]
 
     @staticmethod
     def _render_gain(source: Path, target: Path, gain_db: float) -> tuple[Path, float]:

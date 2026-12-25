@@ -24,7 +24,7 @@ from voxforge.quality.takes import derive_seeds
 from voxforge.runs import utc_now_iso
 from voxforge.studio.book import Chapter
 from voxforge.studio.store import ProjectStore
-from voxforge.text import NORMALIZER_VERSION, LexiconEntry, normalize_text, prepare_segments
+from voxforge.text import NORMALIZER_VERSIONS, LexiconEntry, entries_for, normalize_text, prepare_segments, validate_language
 
 ADAPTER_VERSION = "1"
 # A running job whose heartbeat is older than this is considered abandoned (crash/kill).
@@ -42,6 +42,7 @@ class ProjectSettings:
     language: str = "tr"
     max_chars: int = 220
     lexicon: list[dict[str, Any]] = field(default_factory=list)
+    segmentation: str = "classic"  # "semantic" yalnız kullanıcı seçerse
 
     def lexicon_entries(self) -> list[LexiconEntry]:
         return [LexiconEntry(**item) for item in self.lexicon]
@@ -56,9 +57,16 @@ def file_sha256(path: Path) -> str:
 
 
 def engine_supports_presets(engine_id: str) -> bool:
-    from voxforge.engines import ENGINE_SPECS
+    from voxforge.engines import ENGINE_SPECS, is_voxcpm
 
-    return engine_id == "voxcpm2" or bool(ENGINE_SPECS.get(engine_id, {}).get("supports_presets", False))
+    return is_voxcpm(engine_id) or bool(ENGINE_SPECS.get(engine_id, {}).get("supports_presets", False))
+
+
+def engine_supports_style(engine_id: str) -> bool:
+    """Only VoxCPM2 takes a written instruction; other engines keep it as a note."""
+    from voxforge.engines import is_voxcpm
+
+    return is_voxcpm(engine_id)
 
 
 def _recover_stale_jobs(db, job_id: int | None = None) -> int:
@@ -93,17 +101,19 @@ class StudioProject:
         *,
         chapters: tuple[Chapter, ...] | None = None,
         source_format: str | None = None,
+        kind: str = "book",
     ) -> "StudioProject":
         store = ProjectStore(folder)
         entries = list(lexicon)
+        settings.language = validate_language(settings.language)
         settings.lexicon = [asdict(entry) for entry in entries]
         now = utc_now_iso()
         with store.transaction() as db:
             if db.execute("SELECT 1 FROM project").fetchone():
                 raise FileExistsError(f"Proje zaten var: {folder}")
             db.execute(
-                "INSERT INTO project (id, name, created_at, settings_json, source_format) VALUES (1, ?, ?, ?, ?)",
-                (name, now, json.dumps(asdict(settings), ensure_ascii=False), source_format),
+                "INSERT INTO project (id, name, created_at, settings_json, source_format, kind) VALUES (1, ?, ?, ?, ?, ?)",
+                (name, now, json.dumps(asdict(settings), ensure_ascii=False), source_format, kind),
             )
             order = 0
             for chapter_id, chapter in enumerate(chapters or (Chapter(name, text),), start=1):
@@ -114,7 +124,9 @@ class StudioProject:
                 body = chapter.text
                 if chapter.has_heading:
                     body = chapter.title + "\n\n" + body
-                for item in prepare_segments(body, settings.max_chars, entries, protect_names=bool(source_format)):
+                for item in prepare_segments(
+                    body, settings.max_chars, entries_for(entries, None), protect_names=bool(source_format), language=settings.language, segmentation=settings.segmentation,
+                ):
                     segment = item.segment
                     source = body[segment.start:segment.end] if source_format else segment.text
                     db.execute(
@@ -160,6 +172,11 @@ class StudioProject:
     def source_format(self) -> str | None:
         with self.store.connect() as db:
             return db.execute("SELECT source_format FROM project WHERE id = 1").fetchone()[0]
+
+    @property
+    def kind(self) -> str:
+        with self.store.connect() as db:
+            return db.execute("SELECT kind FROM project WHERE id = 1").fetchone()[0]
 
     def chapters(self) -> list[tuple[int, str]]:
         with self.store.connect() as db:
@@ -228,11 +245,16 @@ class StudioProject:
                 raise KeyError(f"Ses yok: {voice_key}")
             now = utc_now_iso()
             changed = 0
+            scoped = any(entry.voice for entry in self._read_settings(db).lexicon_entries())
             for segment_id in ids:
-                changed += db.execute(
+                own = scoped and self.follows_lexicon(db, segment_id)
+                updated = db.execute(
                     "UPDATE segment SET voice_id = ?, updated_at = ? WHERE id = ? AND voice_id IS NOT ?",
                     (voice_key, now, segment_id, voice_key),
                 ).rowcount
+                changed += updated
+                if updated and own:  # karaktere özgü okunuş yeni sesle birlikte değişir
+                    self.read_again(db, segment_id)
                 db.execute(
                     "UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'",
                     (now, segment_id),
@@ -240,14 +262,21 @@ class StudioProject:
         return changed
 
     def synthesis_voice(self, voice_key: str | None, voices: dict[str, dict[str, Any]] | None = None,
-                        settings: ProjectSettings | None = None) -> tuple[str | None, dict[str, Any]]:
-        """``(reference_path, preset)`` for a segment's voice; narrator uses the project defaults."""
+                        settings: ProjectSettings | None = None, style: str | None = None) -> tuple[str | None, dict[str, Any]]:
+        """``(reference_path, preset)`` for a segment's voice; narrator uses the project defaults.
+
+        ``style`` is the line's own instruction and replaces the preset's one when the engine takes it.
+        """
         settings = settings or self.settings
         voice = (voices if voices is not None else self.voices()).get(voice_key) if voice_key else None
         if voice is None:
-            return settings.reference_path, settings.preset
-        preset = voice["preset"] if engine_supports_presets(settings.engine_id) else {}
-        return voice["reference_path"], preset
+            reference, preset = settings.reference_path, settings.preset
+        else:
+            reference = voice["reference_path"]
+            preset = voice["preset"] if engine_supports_presets(settings.engine_id) else {}
+        if style is not None and engine_supports_style(settings.engine_id):
+            preset = {**preset, "style": style}
+        return reference, preset
 
     def cache_key(
         self,
@@ -255,18 +284,21 @@ class StudioProject:
         settings: ProjectSettings | None = None,
         voice_key: str | None = None,
         voices: dict[str, dict[str, Any]] | None = None,
+        language: str | None = None,
+        style: str | None = None,
     ) -> str:
         settings = settings or self.settings
-        reference, preset = self.synthesis_voice(voice_key, voices, settings)
+        language = language or settings.language
+        reference, preset = self.synthesis_voice(voice_key, voices, settings, style)
         payload = {
             "spoken_text": spoken_text,
             "engine_id": settings.engine_id,
             "model_id": settings.model_id,
             "reference_sha256": self.reference_hash(reference, use_project_default=False),
             "preset": preset,
-            "language": settings.language,
+            "language": language,
             "max_chars": settings.max_chars,
-            "normalizer_version": NORMALIZER_VERSION,
+            "normalizer_version": NORMALIZER_VERSIONS[language],
             "adapter_version": ADAPTER_VERSION,
         }
         canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -298,11 +330,12 @@ class StudioProject:
             rows = db.execute(query + " ORDER BY segment.ord", params)
             result = []
             for row in rows:
-                key = self.cache_key(row["spoken_text"], settings, row["voice_id"], voices)
-                _, preset = self.synthesis_voice(row["voice_id"], voices, settings)
+                key = self.cache_key(row["spoken_text"], settings, row["voice_id"], voices, row["language"], row["style"])
+                _, preset = self.synthesis_voice(row["voice_id"], voices, settings, row["style"])
                 artifact = db.execute(
                     """SELECT a.id, COALESCE(t.path, a.path) AS path,
                               COALESCE(t.duration_s, a.duration_s) AS duration_s,
+                              COALESCE(t.sha256, a.sha256) AS sha256,
                               COALESCE(t.id, 0) AS selected_take
                        FROM artifact a
                        LEFT JOIN take t ON t.id = (
@@ -339,6 +372,11 @@ class StudioProject:
                         "source_text": row["source_text"],
                         "spoken_text": row["spoken_text"],
                         "transformations": json.loads(row["transformations_json"]),
+                        "language": row["language"] or settings.language,
+                        "language_override": row["language"],
+                        "style": row["style"],
+                        "split_from": row["split_from"],
+                        "pronunciation_source": row["pronunciation_source"],
                         "voice_id": row["voice_id"],
                         "voice_name": voices[row["voice_id"]]["name"] if row["voice_id"] in voices else None,
                         "preset": preset,
@@ -347,6 +385,7 @@ class StudioProject:
                         "error": error,
                         "audio_path": artifact["path"] if state == "done" else None,
                         "duration_s": artifact["duration_s"] if state == "done" else None,
+                        "audio_sha256": artifact["sha256"] if state == "done" else None,
                         "artifact_id": artifact["id"] if artifact else None,
                         "selected_take": artifact["selected_take"] if artifact else None,
                     }
@@ -457,7 +496,7 @@ class StudioProject:
         with self.store.transaction() as db:
             if db.execute("SELECT source_format FROM project WHERE id = 1").fetchone()[0]:
                 raise ValueError("İçe aktarılan kaynak metin sabittir. Okunacak metni düzenleyin.")
-            normalization = normalize_text(" ".join(source_text.split()), self._read_settings(db).lexicon_entries())
+            normalization = self._normalize(db, segment_id, " ".join(source_text.split()))
             updated = db.execute(
                 "UPDATE segment SET source_text = ?, spoken_text = ?, transformations_json = ?, updated_at = ?,"
                 " pronunciation_source = NULL"
@@ -477,6 +516,70 @@ class StudioProject:
                 (utc_now_iso(), segment_id),
             )
         return normalization.spoken
+
+    def _normalize(self, db, segment_id: int, text: str):
+        settings = self._read_settings(db)
+        row = db.execute("SELECT language, voice_id FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        return normalize_text(text, entries_for(settings.lexicon_entries(), row and row["voice_id"]), (row and row["language"]) or settings.language)
+
+    def follows_lexicon(self, db, segment_id: int) -> bool:
+        """The reading is what the dictionary gives now, so it may be renewed; a manual one may not."""
+        row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        if row is None or any(item.get("rule") == "manual" for item in json.loads(row["transformations_json"])):
+            return False
+        return self._normalize(db, segment_id, " ".join((row["pronunciation_source"] or row["source_text"]).split())).spoken == row["spoken_text"]
+
+    def read_again(self, db, segment_id: int) -> None:
+        row = db.execute("SELECT source_text, pronunciation_source FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        result = self._normalize(db, segment_id, " ".join((row["pronunciation_source"] or row["source_text"]).split()))
+        db.execute("UPDATE segment SET spoken_text = ?, transformations_json = ? WHERE id = ?", (result.spoken, _transformations_json(result), segment_id))
+
+    def set_language(self, segment_ids: Iterable[int], language: str | None) -> int:
+        """Line language (``None`` = project language). A manual reading is kept as written."""
+        language = validate_language(language) if language else None
+        changed = 0
+        now = utc_now_iso()
+        with self.store.transaction() as db:
+            settings = self._read_settings(db)
+            entries = settings.lexicon_entries()
+            for segment_id in segment_ids:
+                row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"Segment yok: {segment_id}")
+                if row["language"] == language:
+                    continue
+                spoken, transformations = row["spoken_text"], row["transformations_json"]
+                if not any(item.get("rule") == "manual" for item in json.loads(transformations)):
+                    result = normalize_text(
+                        " ".join((row["pronunciation_source"] or row["source_text"]).split()), entries_for(entries, row["voice_id"]), language or settings.language,
+                    )
+                    spoken, transformations = result.spoken, _transformations_json(result)
+                db.execute(
+                    "UPDATE segment SET language = ?, spoken_text = ?, transformations_json = ?, updated_at = ? WHERE id = ?",
+                    (language, spoken, transformations, now, segment_id),
+                )
+                db.execute(
+                    "UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'",
+                    (now, segment_id),
+                )
+                changed += 1
+        return changed
+
+    def set_style(self, segment_ids: Iterable[int], style: str | None) -> int:
+        """Line instruction (``None`` = the voice's preset); only the changed lines need new audio."""
+        now, changed = utc_now_iso(), 0
+        with self.store.transaction() as db:
+            for segment_id in segment_ids:
+                updated = db.execute(
+                    "UPDATE segment SET style = ?, updated_at = ? WHERE id = ? AND style IS NOT ?", (style, now, segment_id, style),
+                ).rowcount
+                changed += updated
+                if updated:
+                    db.execute(
+                        "UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'",
+                        (now, segment_id),
+                    )
+        return changed
 
     def set_spoken_text(self, segment_id: int, spoken_text: str) -> None:
         """Manual pronunciation override; the original text stays as written."""
@@ -505,15 +608,16 @@ class StudioProject:
             settings.lexicon = [asdict(entry) for entry in entries]
             now = utc_now_iso()
             rows = db.execute(
-                "SELECT id, source_text, spoken_text, transformations_json, pronunciation_source FROM segment"
+                "SELECT id, source_text, spoken_text, transformations_json, pronunciation_source, language, voice_id FROM segment"
             )
             for segment in rows:
                 if any(item.get("rule") == "manual" for item in json.loads(segment["transformations_json"])):
                     continue
                 text = " ".join((segment["pronunciation_source"] or segment["source_text"]).split())
-                if normalize_text(text, previous).spoken != segment["spoken_text"]:
+                language = segment["language"] or settings.language
+                if normalize_text(text, entries_for(previous, segment["voice_id"]), language).spoken != segment["spoken_text"]:
                     continue  # legacy projects can have overridden readings without provenance
-                result = normalize_text(text, entries)
+                result = normalize_text(text, entries_for(entries, segment["voice_id"]), language)
                 if result.spoken != segment["spoken_text"]:
                     changed += 1
                     db.execute(
@@ -628,7 +732,8 @@ class StudioProject:
         with self.store.transaction() as db:
             _recover_stale_jobs(db, job_id)
             row = db.execute(
-                "SELECT job.id, job.segment_id, job.cache_key, job.attempts, job.seed, segment.spoken_text, segment.voice_id"
+                "SELECT job.id, job.segment_id, job.cache_key, job.attempts, job.seed, segment.spoken_text, segment.voice_id,"
+                " segment.language, segment.style"
                 " FROM job JOIN segment ON segment.id = job.segment_id"
                 " WHERE job.status = 'queued' AND (? OR job.seed IS NULL) AND (? IS NULL OR segment.chapter_id = ?)"
                 " AND (? IS NULL OR job.id = ?)"
@@ -642,7 +747,8 @@ class StudioProject:
                 " worker_id = ?, heartbeat_at = ? WHERE id = ?",
                 (utc_now_iso(), self.worker_id, time.time(), row["id"]),
             )
-            return {**dict(row), "worker_id": self.worker_id}
+            language = row["language"] or self._read_settings(db).language
+            return {**dict(row), "language": language, "worker_id": self.worker_id}
 
     def heartbeat(self, job: dict[str, Any]) -> bool:
         """Extend the lease; False means the job was taken away (recovered by someone else)."""
@@ -716,10 +822,21 @@ class StudioProject:
                 ).rowcount
             )
 
+    def requeue_job(self, job: dict[str, Any]) -> bool:
+        """Give a claimed job back untouched, e.g. because another process holds the GPU."""
+        with self.store.transaction() as db:
+            return bool(
+                db.execute(
+                    "UPDATE job SET status = 'queued', attempts = attempts - 1, started_at = NULL, worker_id = NULL, heartbeat_at = NULL"
+                    " WHERE id = ? AND status = 'running' AND worker_id = ?",
+                    (job["id"], job["worker_id"]),
+                ).rowcount
+            )
+
     def current_key_for(self, segment_id: int) -> str | None:
         with self.store.connect() as db:
-            row = db.execute("SELECT spoken_text, voice_id FROM segment WHERE id = ?", (segment_id,)).fetchone()
-        return self.cache_key(row["spoken_text"], voice_key=row["voice_id"]) if row else None
+            row = db.execute("SELECT spoken_text, voice_id, language, style FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        return self.cache_key(row["spoken_text"], voice_key=row["voice_id"], language=row["language"], style=row["style"]) if row else None
 
     def set_spoken_from_text(self, segment_id: int, text: str) -> str:
         """Normalise ``text`` into the segment's spoken text, keeping the original source (e.g. drop a speaker label)."""
@@ -727,7 +844,7 @@ class StudioProject:
         if not source:
             raise ValueError("Okunacak metin bos olamaz.")
         with self.store.transaction() as db:
-            normalization = normalize_text(source, self._read_settings(db).lexicon_entries())
+            normalization = self._normalize(db, segment_id, source)
             if not db.execute(
                 """UPDATE segment SET spoken_text = ?, transformations_json = ?, updated_at = ?,
                                       pronunciation_source = ? WHERE id = ?""",
@@ -740,6 +857,74 @@ class StudioProject:
                 (utc_now_iso(), segment_id),
             )
         return normalization.spoken
+
+    def split_segment(self, segment_id: int, cuts: Iterable[int]) -> list[int]:
+        """Cut one line into neighbours (speech and tag can then have different voices).
+
+        The pieces together are the exact source text and keep its paragraph; ``join_split``
+        restores the line and its earlier audio. Returns the ids in reading order.
+        """
+        with self.store.transaction() as db:
+            row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+            if row is None:
+                raise ValueError("Segment bulunamadı.")
+            if db.execute("SELECT 1 FROM line WHERE segment_id = ?", (segment_id,)).fetchone():
+                raise ValueError("Oyun repliği bölünmez; kimliği tek satıra aittir.")
+            if row["pronunciation_source"] or any(item.get("rule") == "manual" for item in json.loads(row["transformations_json"])):
+                raise ValueError("Elle düzeltilmiş okunuş bölünürse kaybolur. Önce okunuşu metinden yenileyin.")
+            text = row["source_text"]
+            marks = [0, *sorted(set(cuts)), len(text)]
+            pieces = [text[a:b] for a, b in zip(marks, marks[1:])]
+            if len(pieces) < 2 or marks[1] <= 0 or marks[-2] >= len(text) or not all(any(c.isalnum() for c in piece) for piece in pieces):
+                raise ValueError("Bölme yeri geçersiz; her parçada okunacak metin olmalı.")
+            settings, now = self._read_settings(db), utc_now_iso()
+            entries, language = entries_for(settings.lexicon_entries(), row["voice_id"]), row["language"] or settings.language
+            db.execute("UPDATE segment SET ord = ord + ? WHERE ord > ?", (len(pieces) - 1, row["ord"]))
+            ids = [segment_id]
+            for index, piece in enumerate(pieces):
+                result = normalize_text(" ".join(piece.split()), entries, language)
+                if index == 0:
+                    db.execute(
+                        "UPDATE segment SET source_text = ?, spoken_text = ?, transformations_json = ?, updated_at = ? WHERE id = ?",
+                        (piece, result.spoken, _transformations_json(result), now, segment_id),
+                    )
+                    continue
+                ids.append(db.execute(
+                    "INSERT INTO segment (ord, paragraph, source_text, spoken_text, transformations_json, voice_id, language, style, updated_at,"
+                    " chapter_id, split_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (row["ord"] + index, row["paragraph"], piece, result.spoken, _transformations_json(result), row["voice_id"], row["language"],
+                     row["style"], now, row["chapter_id"], row["split_from"] or segment_id),
+                ).lastrowid)
+            db.execute("UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'", (now, segment_id))
+        return ids
+
+    def join_split(self, segment_id: int) -> int:
+        """Undo every split of a line. Audio made for the pieces stays registered on the joined line."""
+        with self.store.transaction() as db:
+            row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+            parent = (row["split_from"] or segment_id) if row else None
+            pieces = db.execute("SELECT * FROM segment WHERE id = ? OR split_from = ? ORDER BY ord", (parent, parent)).fetchall()
+            if len(pieces) < 2:
+                raise ValueError("Bu satır bölünmemiş.")
+            others = [piece["id"] for piece in pieces if piece["id"] != parent]
+            marks = ", ".join("?" * len(others))
+            if db.execute(f"SELECT 1 FROM job WHERE segment_id IN ({marks}, ?) AND status = 'running'", (*others, parent)).fetchone():
+                raise ValueError("Parçalardan biri şu an üretiliyor. Bitince birleştirin.")
+            for other in others:
+                db.execute("UPDATE OR IGNORE artifact SET segment_id = ? WHERE segment_id = ?", (parent, other))
+            if db.execute(f"SELECT 1 FROM artifact WHERE segment_id IN ({marks})", others).fetchone():
+                raise ValueError("Parçalar aynı sese sahip; birleştirme kayıt siler, bu yüzden yapılmadı.")
+            settings, now = self._read_settings(db), utc_now_iso()
+            text = "".join(piece["source_text"] for piece in pieces)
+            result = normalize_text(" ".join(text.split()), entries_for(settings.lexicon_entries(), pieces[0]["voice_id"]), pieces[0]["language"] or settings.language)
+            db.execute(f"DELETE FROM segment WHERE id IN ({marks})", others)
+            db.execute("UPDATE segment SET ord = ord - ? WHERE ord > ?", (len(others), pieces[-1]["ord"]))
+            db.execute(
+                "UPDATE segment SET ord = ?, source_text = ?, spoken_text = ?, transformations_json = ?, pronunciation_source = NULL, updated_at = ? WHERE id = ?",
+                (pieces[0]["ord"], text, result.spoken, _transformations_json(result), now, parent),
+            )
+            db.execute("UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'", (now, parent))
+        return parent
 
     def orphan_audio_files(self) -> list[Path]:
         """Audio files not referenced by any artifact. Reported only; never deleted automatically."""

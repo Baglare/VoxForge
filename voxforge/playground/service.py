@@ -30,9 +30,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from voxforge.engines import is_voxcpm
 from voxforge.playground.prosody import ControlError, PresetStore, VoxControls, plan_chunks
 from voxforge.playground.workers import REPO_ROOT, EngineManager
 from voxforge.runs import utc_now_iso, write_json_atomic
+from voxforge.text.languages import LanguageError, validate_language
 
 PLAYGROUND_DIR = REPO_ROOT / "outputs" / "playground"
 MAX_TEXT_CHARS = 2000
@@ -91,6 +93,26 @@ VARIANTS: dict[str, Variant] = {
         Variant("mock", "Mock (modelsiz test)", "mock", needs_reference=False),
     )
 }
+
+
+def get_variant(key: str, registry: Any = None) -> Variant:
+    """A built-in variant, or one declared in the local model registry (VF-026)."""
+    if key in VARIANTS:
+        return VARIANTS[key]
+    from voxforge.models import ModelError, default_registry
+
+    registry = registry or default_registry()
+    try:
+        registry.engine_spec(key)  # araştırma/bozuk kayıtlar burada elenir
+        manifest = registry.get(key)
+    except ModelError as exc:
+        raise PlaygroundError(str(exc)) from exc
+    return Variant(
+        key, manifest["label"], key, settings_label="model varsayılanı", max_chars=int(manifest.get("max_chars") or 220),
+        needs_reference=bool(manifest["capabilities"].get("clone_required")),
+    )
+
+
 CONTROLLABLE_VARIANTS = ("voxcpm2", "voxcpm2-ultimate")  # VoxControls uygulanır; voxcpm2-fast sabit karşılaştırma
 ENGINE_LABELS = {"xtts": "XTTS-v2", "chatterbox-v3": "Chatterbox V3", "voxcpm2": "VoxCPM2", "mock": "Mock"}
 
@@ -99,7 +121,7 @@ class PlaygroundError(ValueError):
     """User-facing input problem."""
 
 
-def split_for_engine(text: str, max_chars: int, normalize: bool) -> tuple[str, list[str]]:
+def split_for_engine(text: str, max_chars: int, normalize: bool, language: str = "tr") -> tuple[str, list[str]]:
     """Spoken text + synthesis chunks.
 
     Normalisation is VF-004 (per sentence, same as Studio/benchmark), but chunks are
@@ -112,7 +134,7 @@ def split_for_engine(text: str, max_chars: int, normalize: bool) -> tuple[str, l
     if normalize:
         from voxforge.text import prepare_segments
 
-        spoken = " ".join(segment.spoken for segment in prepare_segments(text, max_chars=max_chars))
+        spoken = " ".join(segment.spoken for segment in prepare_segments(text, max_chars=max_chars, language=language))
     else:
         spoken = text
     spoken = re.sub(r"\s+", " ", spoken).strip()
@@ -282,6 +304,7 @@ class PlaygroundService:
         out_dir: Path | None = None,
         engine_settings: dict[str, Any] | None = None,
         post_process: bool = False,
+        language: str = "tr",
     ) -> dict[str, Any]:
         """Generate one variant; the record is written only for a successful WAV.
 
@@ -293,12 +316,14 @@ class PlaygroundService:
         reject non-default controls instead of ignoring them). ``out_dir`` lets scene
         narration keep its audio next to the scene project; records stay in ``audio_dir``.
         """
-        if variant_key not in VARIANTS:
-            raise PlaygroundError(f"Bilinmeyen varyant: {variant_key}")
-        variant = VARIANTS[variant_key]
+        variant = get_variant(variant_key, getattr(self.manager, "registry", None))
         text = (text or "").strip()
         if not text:
             raise PlaygroundError("Metin boş.")
+        try:
+            language = validate_language(language)
+        except LanguageError as exc:
+            raise PlaygroundError(str(exc)) from exc
         if len(text) > MAX_TEXT_CHARS:
             raise PlaygroundError(f"Metin en fazla {MAX_TEXT_CHARS} karakter olabilir ({len(text)}).")
         if reference is None and profile_slug:
@@ -325,7 +350,7 @@ class PlaygroundService:
             controls = (controls or VoxControls()).validated()
         except ControlError as exc:
             raise PlaygroundError(str(exc)) from exc
-        if variant.key not in CONTROLLABLE_VARIANTS and not controls.is_default():
+        if not (variant.key in CONTROLLABLE_VARIANTS or variant.key not in VARIANTS and is_voxcpm(variant.key)) and not controls.is_default():
             raise PlaygroundError(f"Gelişmiş VoxCPM2 kontrolleri {variant.label} için geçerli değil.")
         if variant.ultimate and controls.style:
             raise PlaygroundError(
@@ -334,7 +359,7 @@ class PlaygroundService:
             )
         if seed is None or int(seed) < 0:
             seed = random.randint(0, 2**31 - 1)
-        plan = plan_chunks(text, controls, variant.max_chars, normalize)
+        plan = plan_chunks(text, controls, variant.max_chars, normalize, language)
         spoken, chunks = plan.spoken, plan.chunks
         if not chunks:
             raise PlaygroundError("Metinden okunacak bir parça çıkmadı.")
@@ -347,7 +372,7 @@ class PlaygroundService:
                 raise PlaygroundError(f"Bilinmeyen XTTS ayarı: {', '.join(unknown)}")
         settings = {**variant.settings, **controls.engine_settings(), **extra_settings}
         notes = controls.warnings(variant.ultimate)
-        if variant.engine == "voxcpm2" and not controls.style and any(chunk.lstrip().startswith("(") for chunk in chunks):
+        if is_voxcpm(variant.engine) and not controls.style and any(chunk.lstrip().startswith("(") for chunk in chunks):
             notes.append("Parantezle başlayan cümle VoxCPM2'de stil yönergesi gibi okunabilir; parantezi cümle içine alın.")
 
         suffix = "" if device == "cuda" or variant.engine == "mock" else f"_{device}"
@@ -369,6 +394,7 @@ class PlaygroundService:
                 "style": controls.style or None,
                 "pauses": plan.pauses,
                 "trim": plan.trim,
+                **({"language": language} if language != "tr" else {}),
             },
             device=device,
         )
@@ -415,6 +441,7 @@ class PlaygroundService:
             "reference_text": transcript,
             "text": text,
             "spoken_text": spoken,
+            "language": language,
             "chunks": reply.get("chunks", len(chunks)),
             "timing": {
                 "generation_seconds": reply.get("seconds"),
@@ -432,7 +459,7 @@ class PlaygroundService:
             },
             "versions": worker.get("versions", {}),
             "warnings": [*notes, *reply.get("warnings", [])],
-            "join": reply.get("join"),
+            "join": {**reply["join"], "boundaries": plan.boundaries} if reply.get("join") else None,
             "note": worker.get("note"),
             "post_processing": post,
             "raw_wav": str(raw_wav),
@@ -456,6 +483,7 @@ class PlaygroundService:
         preset_key: str | None = None,
         engine_settings: dict[str, Any] | None = None,
         post_process: bool = False,
+        language: str = "tr",
     ) -> tuple[list[dict[str, Any]], list[str]]:
         """Same text, same seed, several variants; ordered by engine so each model loads once."""
         if seed is None or int(seed) < 0:
@@ -484,6 +512,7 @@ class PlaygroundService:
                         preset_key=preset_key if key in CONTROLLABLE_VARIANTS or is_xtts else None,
                         engine_settings=engine_settings if is_xtts else None,
                         post_process=post_process,
+                        language=language,
                     )
                 )
             except Exception as exc:  # noqa: BLE001 - one failing variant does not stop the others
@@ -502,6 +531,7 @@ class PlaygroundService:
         device: str = "cuda",
         reference: Path | None = None,
         post_process: bool = False,
+        language: str = "tr",
     ) -> tuple[list[dict[str, Any]], list[str]]:
         """Same text, same seed, same voice, one VoxCPM2 generation per preset (side-by-side listening)."""
         if seed is None or int(seed) < 0:
@@ -514,6 +544,7 @@ class PlaygroundService:
                     self.generate(
                         text, "voxcpm2", profile_slug, seed=seed, normalize=normalize, device=device,
                         reference=reference, controls=preset.controls, preset_key=key, post_process=post_process,
+                        language=language,
                     )
                 )
             except Exception as exc:  # noqa: BLE001 - bir preset diğerlerini durdurmaz
