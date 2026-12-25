@@ -67,12 +67,18 @@ class NormalizationResult:
     version: str = NORMALIZER_VERSION
 
 
+def entries_for(entries: Iterable["LexiconEntry"], voice: str | None) -> list["LexiconEntry"]:
+    """Entries that apply to a line read by ``voice`` (``None`` = narrator)."""
+    return [entry for entry in entries if not entry.voice or entry.voice == voice]
+
+
 @dataclass(frozen=True)
 class LexiconEntry:
     word: str
     spoken: str
     case_sensitive: bool = False
     language: str = ""  # boş = her dilde; "tr"/"en" = yalnız o dildeki replikler
+    voice: str = ""  # boş = projede herkes; dolu = yalnız bu sesle okunan replikler
 
     def applies_to(self, language: str) -> bool:
         return not self.language or self.language == language
@@ -179,7 +185,7 @@ class _Collector:
 
 
 def _apply_lexicon(collector: _Collector, entries: Iterable[LexiconEntry], language: str) -> None:
-    for entry in sorted(entries, key=lambda item: (-len(item.word), not item.language, not item.case_sensitive)):
+    for entry in sorted(entries, key=lambda item: (-len(item.word), not item.voice, not item.language, not item.case_sensitive)):
         if not entry.word.strip() or not entry.applies_to(language):
             continue
         for match in entry.pattern().finditer(collector.text):

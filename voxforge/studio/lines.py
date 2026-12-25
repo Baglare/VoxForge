@@ -19,7 +19,7 @@ from typing import Any, Iterable
 from voxforge.audio.effects import DEVICE_PRESETS, chain_hash, validate_chain
 from voxforge.runs import utc_now_iso
 from voxforge.studio.project import StudioProject, engine_supports_style
-from voxforge.text import LANGUAGES, normalize_text
+from voxforge.text import LANGUAGES, entries_for, normalize_text
 
 COLUMNS = (
     "line_id", "character_id", "language", "source_text", "spoken_text", "emotion", "delivery_hint", "variant",
@@ -254,6 +254,7 @@ def plan_import(project: StudioProject, data: bytes, suffix: str) -> dict[str, A
     keys = [line_key(values["line_id"], values["language"], values["variant"]) for values, _ in checked]
     voices = {line["character_id"]: line["voice_version"] for line in existing if line["voice_key"]}
     entries, valid = settings.lexicon_entries(), []
+    speaking = {line["character_id"]: line["voice_key"] for line in existing}
     report: list[dict[str, Any]] = []
     for (values, errors), key in zip(checked, keys):
         if keys.count(key) > 1:
@@ -279,7 +280,7 @@ def plan_import(project: StudioProject, data: bytes, suffix: str) -> dict[str, A
         wanted = values["voice_version"]
         if wanted and voices.get(values["character_id"], wanted) != wanted:
             notes.append("voice_version, karaktere şu an bağlı sürümden farklı; bağlı ses değişmez.")
-        spoken = values["spoken_text"] or (normalize_text(values["source_text"], entries, values["language"]).spoken if not errors else "")
+        spoken = values["spoken_text"] or (normalize_text(values["source_text"], entries_for(entries, speaking.get(values["character_id"])), values["language"]).spoken if not errors else "")
         report.append({
             "row": values["_row"], "action": action, "line_id": values["line_id"], "language": values["language"], "variant": values["variant"],
             "character_id": values["character_id"], "source_text": values["source_text"], "spoken_text": spoken, "changes": changes,
@@ -313,7 +314,7 @@ def apply_import(project: StudioProject, data: bytes, suffix: str, token: str) -
                 spoken = values["spoken_text"]
                 transformations = json.dumps([{"rule": "manual", "original": None, "spoken": spoken}], ensure_ascii=False)
             else:
-                result = normalize_text(values["source_text"], entries, values["language"])
+                result = normalize_text(values["source_text"], entries_for(entries, voice), values["language"])
                 spoken = result.spoken
                 transformations = json.dumps([vars(item) for item in result.transformations], ensure_ascii=False)
             if old is None:
@@ -334,8 +335,11 @@ def apply_import(project: StudioProject, data: bytes, suffix: str, token: str) -
                 if name in changes:
                     db.execute(f"UPDATE line SET {name} = ? WHERE segment_id = ?", (values[name], segment_id))
             if "character_id" in changes:
+                own = project.follows_lexicon(db, segment_id)
                 db.execute("UPDATE line SET character_id = ? WHERE segment_id = ?", (values["character_id"], segment_id))
                 db.execute("UPDATE segment SET voice_id = ?, updated_at = ? WHERE id = ?", (voice, now, segment_id))
+                if own:
+                    project.read_again(db, segment_id)
             if {"source_text", "spoken_text"} & set(changes):
                 db.execute(
                     "UPDATE segment SET source_text = ?, spoken_text = ?, transformations_json = ?, pronunciation_source = NULL, updated_at = ? WHERE id = ?",

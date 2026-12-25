@@ -24,7 +24,7 @@ from voxforge.quality.takes import derive_seeds
 from voxforge.runs import utc_now_iso
 from voxforge.studio.book import Chapter
 from voxforge.studio.store import ProjectStore
-from voxforge.text import NORMALIZER_VERSIONS, LexiconEntry, normalize_text, prepare_segments, validate_language
+from voxforge.text import NORMALIZER_VERSIONS, LexiconEntry, entries_for, normalize_text, prepare_segments, validate_language
 
 ADAPTER_VERSION = "1"
 # A running job whose heartbeat is older than this is considered abandoned (crash/kill).
@@ -42,6 +42,7 @@ class ProjectSettings:
     language: str = "tr"
     max_chars: int = 220
     lexicon: list[dict[str, Any]] = field(default_factory=list)
+    segmentation: str = "classic"  # "semantic" yalnız kullanıcı seçerse
 
     def lexicon_entries(self) -> list[LexiconEntry]:
         return [LexiconEntry(**item) for item in self.lexicon]
@@ -123,7 +124,9 @@ class StudioProject:
                 body = chapter.text
                 if chapter.has_heading:
                     body = chapter.title + "\n\n" + body
-                for item in prepare_segments(body, settings.max_chars, entries, protect_names=bool(source_format), language=settings.language):
+                for item in prepare_segments(
+                    body, settings.max_chars, entries_for(entries, None), protect_names=bool(source_format), language=settings.language, segmentation=settings.segmentation,
+                ):
                     segment = item.segment
                     source = body[segment.start:segment.end] if source_format else segment.text
                     db.execute(
@@ -242,11 +245,16 @@ class StudioProject:
                 raise KeyError(f"Ses yok: {voice_key}")
             now = utc_now_iso()
             changed = 0
+            scoped = any(entry.voice for entry in self._read_settings(db).lexicon_entries())
             for segment_id in ids:
-                changed += db.execute(
+                own = scoped and self.follows_lexicon(db, segment_id)
+                updated = db.execute(
                     "UPDATE segment SET voice_id = ?, updated_at = ? WHERE id = ? AND voice_id IS NOT ?",
                     (voice_key, now, segment_id, voice_key),
                 ).rowcount
+                changed += updated
+                if updated and own:  # karaktere özgü okunuş yeni sesle birlikte değişir
+                    self.read_again(db, segment_id)
                 db.execute(
                     "UPDATE job SET status = 'cancelled', finished_at = ? WHERE segment_id = ? AND status = 'queued'",
                     (now, segment_id),
@@ -368,6 +376,7 @@ class StudioProject:
                         "language_override": row["language"],
                         "style": row["style"],
                         "split_from": row["split_from"],
+                        "pronunciation_source": row["pronunciation_source"],
                         "voice_id": row["voice_id"],
                         "voice_name": voices[row["voice_id"]]["name"] if row["voice_id"] in voices else None,
                         "preset": preset,
@@ -510,8 +519,20 @@ class StudioProject:
 
     def _normalize(self, db, segment_id: int, text: str):
         settings = self._read_settings(db)
-        row = db.execute("SELECT language FROM segment WHERE id = ?", (segment_id,)).fetchone()
-        return normalize_text(text, settings.lexicon_entries(), (row and row["language"]) or settings.language)
+        row = db.execute("SELECT language, voice_id FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        return normalize_text(text, entries_for(settings.lexicon_entries(), row and row["voice_id"]), (row and row["language"]) or settings.language)
+
+    def follows_lexicon(self, db, segment_id: int) -> bool:
+        """The reading is what the dictionary gives now, so it may be renewed; a manual one may not."""
+        row = db.execute("SELECT * FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        if row is None or any(item.get("rule") == "manual" for item in json.loads(row["transformations_json"])):
+            return False
+        return self._normalize(db, segment_id, " ".join((row["pronunciation_source"] or row["source_text"]).split())).spoken == row["spoken_text"]
+
+    def read_again(self, db, segment_id: int) -> None:
+        row = db.execute("SELECT source_text, pronunciation_source FROM segment WHERE id = ?", (segment_id,)).fetchone()
+        result = self._normalize(db, segment_id, " ".join((row["pronunciation_source"] or row["source_text"]).split()))
+        db.execute("UPDATE segment SET spoken_text = ?, transformations_json = ? WHERE id = ?", (result.spoken, _transformations_json(result), segment_id))
 
     def set_language(self, segment_ids: Iterable[int], language: str | None) -> int:
         """Line language (``None`` = project language). A manual reading is kept as written."""
@@ -530,7 +551,7 @@ class StudioProject:
                 spoken, transformations = row["spoken_text"], row["transformations_json"]
                 if not any(item.get("rule") == "manual" for item in json.loads(transformations)):
                     result = normalize_text(
-                        " ".join((row["pronunciation_source"] or row["source_text"]).split()), entries, language or settings.language,
+                        " ".join((row["pronunciation_source"] or row["source_text"]).split()), entries_for(entries, row["voice_id"]), language or settings.language,
                     )
                     spoken, transformations = result.spoken, _transformations_json(result)
                 db.execute(
@@ -587,16 +608,16 @@ class StudioProject:
             settings.lexicon = [asdict(entry) for entry in entries]
             now = utc_now_iso()
             rows = db.execute(
-                "SELECT id, source_text, spoken_text, transformations_json, pronunciation_source, language FROM segment"
+                "SELECT id, source_text, spoken_text, transformations_json, pronunciation_source, language, voice_id FROM segment"
             )
             for segment in rows:
                 if any(item.get("rule") == "manual" for item in json.loads(segment["transformations_json"])):
                     continue
                 text = " ".join((segment["pronunciation_source"] or segment["source_text"]).split())
                 language = segment["language"] or settings.language
-                if normalize_text(text, previous, language).spoken != segment["spoken_text"]:
+                if normalize_text(text, entries_for(previous, segment["voice_id"]), language).spoken != segment["spoken_text"]:
                     continue  # legacy projects can have overridden readings without provenance
-                result = normalize_text(text, entries, language)
+                result = normalize_text(text, entries_for(entries, segment["voice_id"]), language)
                 if result.spoken != segment["spoken_text"]:
                     changed += 1
                     db.execute(
@@ -846,7 +867,7 @@ class StudioProject:
             if len(pieces) < 2 or marks[1] <= 0 or marks[-2] >= len(text) or not all(any(c.isalnum() for c in piece) for piece in pieces):
                 raise ValueError("Bölme yeri geçersiz; her parçada okunacak metin olmalı.")
             settings, now = self._read_settings(db), utc_now_iso()
-            entries, language = settings.lexicon_entries(), row["language"] or settings.language
+            entries, language = entries_for(settings.lexicon_entries(), row["voice_id"]), row["language"] or settings.language
             db.execute("UPDATE segment SET ord = ord + ? WHERE ord > ?", (len(pieces) - 1, row["ord"]))
             ids = [segment_id]
             for index, piece in enumerate(pieces):
@@ -884,7 +905,7 @@ class StudioProject:
                 raise ValueError("Parçalar aynı sese sahip; birleştirme kayıt siler, bu yüzden yapılmadı.")
             settings, now = self._read_settings(db), utc_now_iso()
             text = "".join(piece["source_text"] for piece in pieces)
-            result = normalize_text(" ".join(text.split()), settings.lexicon_entries(), pieces[0]["language"] or settings.language)
+            result = normalize_text(" ".join(text.split()), entries_for(settings.lexicon_entries(), pieces[0]["voice_id"]), pieces[0]["language"] or settings.language)
             db.execute(f"DELETE FROM segment WHERE id IN ({marks})", others)
             db.execute("UPDATE segment SET ord = ord - ? WHERE ord > ?", (len(others), pieces[-1]["ord"]))
             db.execute(

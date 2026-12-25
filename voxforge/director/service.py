@@ -19,7 +19,7 @@ from voxforge.director.schema import DELIVERIES, EMOTIONS, NARRATOR, TEMPOS, Dir
 from voxforge.runs import utc_now_iso
 from voxforge.studio.project import StudioProject, engine_supports_style
 from voxforge.studio.service import StudioError, StudioService
-from voxforge.text import normalize_text
+from voxforge.text import entries_for, normalize_text
 from voxforge.voices.characters import STYLES, CharacterError, CharacterLibrary
 
 APPLIED = ("voice_id", "language", "style", "spoken_text", "transformations_json", "pronunciation_source")
@@ -271,9 +271,10 @@ class Director:
                     "pronunciation_source": segment["pronunciation_source"],
                 }
                 manual = any(change.get("rule") == "manual" for change in json.loads(segment["transformations_json"]))
-                if not manual and (entry["label_end"] or language != segment["language"]):
+                own_voice = voice != segment["voice_id"] and any(item.voice for item in entries) and project.follows_lexicon(db, key)
+                if not manual and (entry["label_end"] or language != segment["language"] or own_voice):
                     text = " ".join((segment["source_text"][entry["label_end"]:] if entry["label_end"] else segment["pronunciation_source"] or segment["source_text"]).split())
-                    result = normalize_text(text, entries, language or settings.language)
+                    result = normalize_text(text, entries_for(entries, voice), language or settings.language)
                     values.update(
                         spoken_text=result.spoken, transformations_json=json.dumps([vars(change) for change in result.transformations], ensure_ascii=False),
                         pronunciation_source=text if entry["label_end"] else segment["pronunciation_source"],

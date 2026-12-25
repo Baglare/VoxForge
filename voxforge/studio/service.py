@@ -27,7 +27,7 @@ from contextlib import closing
 from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 from zipfile import BadZipFile
 
 from scripts.audio_concat_utils import concatenate_wavs
@@ -49,6 +49,7 @@ from voxforge.studio.timeline import edits
 from voxforge.studio.store import DB_FILENAME, SCHEMA_VERSION, backups, stored_version
 from voxforge.text import LANGUAGES, LanguageError, LexiconEntry, validate_language
 from voxforge.text.dialogue import dialogue_hint, speaker_label
+from voxforge.text.semantic import MODES as SEGMENTATIONS
 
 REFERENCE_FILENAME = "reference.wav"
 EXPORTS_DIRNAME = "exports"
@@ -83,10 +84,11 @@ def slugify(name: str) -> str:
 def parse_lexicon(text: str) -> list[LexiconEntry]:
     """One entry per line: ``kelime = okunuş``. Lines starting with ``#`` are ignored.
 
-    ``[en] kelime = okunuş`` applies only to lines in that language.
+    ``[en] kelime = okunuş`` applies only to lines in that language, ``[ses:anahtar]`` only to
+    lines read by that project voice.
     """
     entries: list[LexiconEntry] = []
-    seen: set[tuple[str, bool, str]] = set()
+    seen: set[tuple[str, bool, str, str]] = set()
     for number, raw in enumerate((text or "").splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -94,10 +96,13 @@ def parse_lexicon(text: str) -> list[LexiconEntry]:
         if "=" not in line:
             raise StudioError(f"Sözlük satırı {number}: 'kelime = okunuş' biçiminde olmalı.")
         word, spoken = (part.strip() for part in line.split("=", 1))
-        language = ""
-        tag = re.match(r"\[([A-Za-z-]+)\]\s*", word)
-        if tag:
-            language, word = tag.group(1).lower(), word[tag.end():]
+        language = voice = ""
+        while tag := re.match(r"\[(?:ses:([\w:.-]+)|([A-Za-z-]+))\]\s*", word):
+            word = word[tag.end():]
+            if tag.group(1):
+                voice = tag.group(1)
+                continue
+            language = tag.group(2).lower()
             if language not in LANGUAGES:
                 raise StudioError(f"Sözlük satırı {number}: bilinmeyen dil [{language}].")
         mode = word[:1]
@@ -107,12 +112,20 @@ def parse_lexicon(text: str) -> list[LexiconEntry]:
         if not word or not spoken:
             raise StudioError(f"Sözlük satırı {number}: kelime ve okunuş boş olamaz.")
         exact = mode == "!" or (mode != "~" and word != word.lower())
-        key = (word if exact else word.casefold(), exact, language)
+        key = (word if exact else word.casefold(), exact, language, voice)
         if key in seen:
             raise StudioError(f"Sözlük satırı {number}: yinelenen giriş: {word}")
         seen.add(key)
-        entries.append(LexiconEntry(word=word, spoken=spoken, case_sensitive=exact, language=language))
+        entries.append(LexiconEntry(word=word, spoken=spoken, case_sensitive=exact, language=language, voice=voice))
     return entries
+
+
+def format_lexicon(entries: Iterable[LexiconEntry]) -> str:
+    """The text ``parse_lexicon`` reads back unchanged."""
+    return "\n".join(
+        f"{f'[{entry.language}] ' if entry.language else ''}{f'[ses:{entry.voice}] ' if entry.voice else ''}{'!' if entry.case_sensitive else '~'} {entry.word} = {entry.spoken}"
+        for entry in entries
+    )
 
 
 def _wav_seconds(path: Path) -> float:
@@ -239,10 +252,13 @@ class StudioService:
         engine_id: str | None = None,
         document: Path | None = None,
         language: str = "tr",
+        segmentation: str = "classic",
     ) -> str:
         name = (name or "").strip()
         if not name:
             raise StudioError("Proje adı gerekli.")
+        if segmentation not in SEGMENTATIONS:
+            raise StudioError("Bilinmeyen bölme yöntemi.")
         if document is not None and (text or "").strip():
             raise StudioError("Bir kaynak seçin: metin alanı veya dosya.")
         if document is None and not (text or "").strip():
@@ -275,6 +291,7 @@ class StudioService:
                 preset=dict(preset or {}) if spec["supports_presets"] else {},
                 language=language,
                 max_chars=get_variant(spec["engine_id"], getattr(self.manager, "registry", None)).max_chars,
+                segmentation=segmentation,
             )
             if book:
                 (folder / f"source{book.extension}").write_bytes(book.original)
@@ -326,10 +343,7 @@ class StudioService:
         return self.open(slug).chapters()
 
     def lexicon_text(self, slug: str) -> str:
-        return "\n".join(
-            f"{f'[{entry.language}] ' if entry.language else ''}{'!' if entry.case_sensitive else '~'} {entry.word} = {entry.spoken}"
-            for entry in self.open(slug).settings.lexicon_entries()
-        )
+        return format_lexicon(self.open(slug).settings.lexicon_entries())
 
     def update_lexicon(self, slug: str, text: str) -> int:
         project = self.open(slug)

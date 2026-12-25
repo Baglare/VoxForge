@@ -20,12 +20,14 @@ from voxforge.text.normalize import (
     NormalizationResult,
     Transformation,
     apply_transformations,
+    entries_for,
     lexicon_spans,
     load_lexicon,
     normalize_text,
     number_to_words,
 )
 from voxforge.text.segment import Segment, segment_text
+from voxforge.text.semantic import semantic_units
 
 __all__ = [
     "DEFAULT_LANGUAGE",
@@ -39,6 +41,7 @@ __all__ = [
     "Segment",
     "Transformation",
     "apply_transformations",
+    "entries_for",
     "load_lexicon",
     "normalize_text",
     "number_to_words",
@@ -66,11 +69,16 @@ def prepare_segments(
     *,
     protect_names: bool = False,
     language: str = DEFAULT_LANGUAGE,
+    segmentation: str = "classic",
 ) -> list[PreparedSegment]:
     entries = list(lexicon)
     prepared: list[PreparedSegment] = []
     protected = lexicon_spans(text, entries) if protect_names else None
-    for segment in segment_text(text, max_chars=max_chars, protected=protected):
+    if segmentation == "semantic":
+        segments = [unit.segment for unit in semantic_units(text, max_chars, language=language, protected=protected)]
+    else:
+        segments = segment_text(text, max_chars=max_chars, protected=protected)
+    for segment in segments:
         normalization = normalize_text(segment.text, entries, language)
         spoken = normalization.spoken
         chunks = tuple(split_text_for_tts(spoken, max_chars=max_chars)) if len(spoken) > max_chars else (spoken,)
