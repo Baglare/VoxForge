@@ -21,7 +21,7 @@ Kalan test bir hata değildi: VF-025 kayda duraklama kanıtı (`spans`, `boundar
 | VF paketi | uygulama durumu | test sayısı / exit code | gerçek model | insan dinleme | kalan |
 |---|---|---|---|---|---|
 | 025 Kalite | OFFLINE_PASS | 11 / 0 | REAL_MODEL_PASS, yalnız 2 cümle | NEEDS_HUMAN_LISTENING | Eşiklerin gerçek kayıtlarda ayarı |
-| 026 Modeller | OFFLINE_PASS | 12 / 0 | VoxCPM2 REAL_MODEL_PASS; yeni adaylar WAITING_MODEL | NOT_RUN | `MODEL-DOWNLOAD-PLAN.md` |
+| 026 Modeller | OFFLINE_PASS | 12 / 0 | VoxCPM2 REAL_MODEL_PASS; yeni adaylar WAITING_MODEL | NOT_RUN | [MODEL-DOWNLOAD-PLAN.md](../vf031-034/MODEL-DOWNLOAD-PLAN.md) |
 | 027 Oyun | OFFLINE_PASS | 5 / 0 | NOT_RUN | NEEDS_HUMAN_LISTENING | Sabah 3. adım |
 | 028 Yönetmen | OFFLINE_PASS | 5 / 0 | Yerel dil modeli NOT_RUN | NOT_RUN | Sabah 3. adım |
 | 029 Editör, kitap, dublaj | OFFLINE_PASS, gerçek FFmpeg ile | 5 / 0 | NOT_RUN | NEEDS_HUMAN_LISTENING | Sabah 6. adım |

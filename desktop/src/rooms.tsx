@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, form, type Dict } from "./api";
-import { Check, Empty, EngineSelect, Field, FileButton, go, Head, LanguageSelect, Loading, PlayButton, Problem, Rate, Select, Tabs, useAction, useApp, useView, Wave } from "./ui";
+import { Check, Empty, EngineSelect, Field, FileButton, Finished, go, Head, LanguageSelect, Loading, PlayButton, Problem, Rate, Select, Tabs, useAction, useApp, useView, Wave } from "./ui";
 
 export function Rooms({ path }: { path: string[] }) { return path[0] ? <Room key={path[0]} id={path[0]} /> : <Lobby />; }
 
@@ -83,7 +83,7 @@ function Scene() {
 }
 
 function Room({ id }: { id: string }) {
-  const { state } = useApp(), { view, error, reload } = useView(`rooms/${id}`, (v) => v.state === "planned"), { busy, run } = useAction(), [notes, setNotes] = useState<Record<string, string>>({}), [why, setWhy] = useState("");
+  const { state } = useApp(), { view, error, reload } = useView(`rooms/${id}`, (v) => v.state === "planned"), { busy, run } = useAction(), [notes, setNotes] = useState<Record<string, string>>({}), [why, setWhy] = useState(""), [sheet, setSheet] = useState<{ name: string; ticket: string } | null>(null);
   if (error && !view) return <Problem text={error} retry={reload} />;
   if (!view) return <Loading />;
   const working = state.tasks.find((x: Dict) => x.project === `dinleme/${id}`), closed = view.state === "closed", waiting = !closed && view.state !== "listening";
@@ -92,6 +92,7 @@ function Room({ id }: { id: string }) {
     <>
       <Head title={view.title} text={closed ? "Adlar açıldı. Puanlar artık değişmez." : waiting ? "Sesler sırayla üretiliyor; bitince burada açılır." : `${view.rated} / ${view.total} ses puanlandı. Hepsi bitince adları açabilirsiniz.`}>
         <a className="btn" href="#/dinleme">Bütün karşılaştırmalar</a>
+        {closed && (sheet ? <Finished {...sheet} /> : <button type="button" className="btn" disabled={busy} onClick={() => run(async () => setSheet(await api(`rooms/${id}`, { action: "sheet" })))} title="Ayarlar, tohumlar, dosya özetleri ve puanlar">Dökümü al</button>)}
         {!closed && !waiting && <button type="button" className="btn main" disabled={busy || view.rated < view.total} title={view.rated < view.total ? "Önce bütün sesleri puanlayın" : undefined} onClick={() => run(async () => { await api(`rooms/${id}`, { action: "close" }); await reload(); }, "Adlar açıldı")}>Adları aç</button>}
       </Head>
       {view.mock && <p className="warn" style={{ marginBottom: 14 }}>Bu sesler deneme bipidir. Buradaki karar insan kabulü sayılmaz.</p>}

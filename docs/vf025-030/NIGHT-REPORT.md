@@ -7,7 +7,7 @@
 | Dosya | İçinde ne var |
 |---|---|
 | [MORNING-CHECKLIST.md](MORNING-CHECKLIST.md) | Sabah sırasıyla denenecekler |
-| [MODEL-DOWNLOAD-PLAN.md](MODEL-DOWNLOAD-PLAN.md) | Hangi model, hangi sürüm, nereye, hangi komutla |
+| [MODEL-DOWNLOAD-PLAN.md](../vf031-034/MODEL-DOWNLOAD-PLAN.md) | Hangi model, hangi sürüm, nereye, hangi komutla |
 | [TEST-RESULTS.md](TEST-RESULTS.md) | Neyin nasıl sınandığı, ölçümler, NOT_RUN hücreleri |
 | [CHANGELOG-VF025-030.md](CHANGELOG-VF025-030.md) | Ne değişti |
 | [BLOCKERS.md](BLOCKERS.md) | Engeller ve tek adımlık devamları |

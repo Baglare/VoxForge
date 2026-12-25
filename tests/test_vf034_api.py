@@ -115,10 +115,13 @@ class NewScreensApiTests(unittest.TestCase):
         room = self.call("GET", f"rooms/{start['room']}")
         self.assertNotIn("Bir", str(room["texts"]))
         self.post(f"rooms/{start['room']}", 400, action="close")
+        self.post(f"rooms/{start['room']}", 400, action="sheet")  # ayarlar puanlama bitene kadar gizli
         for clip in room["texts"][0]["clips"]:
             self.assertEqual(self.client.get(f"/media/{clip['audio']}").status_code, 200)
             self.post(f"rooms/{start['room']}", action="rate", clip=clip["id"], scores={"naturalness": 3})
         self.assertEqual(len(self.post(f"rooms/{start['room']}", action="close")["result"]), 2)
+        sheet = self.post(f"rooms/{start['room']}", action="sheet")
+        self.assertTrue(sheet["name"].endswith(".json") and sheet["ticket"])
         self.post("rooms", 400, kind="casting", title="x", texts=[{"text": "a", "language": "tr"}], candidates=[{**voices[0], "engine": "moss-tts-nano"}, voices[1]])
 
         scene = self.upload("scene", "scene", EXAMPLES / "scene" / "gozlemevi_tr.json", engine="mock")

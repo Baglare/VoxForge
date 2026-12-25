@@ -32,7 +32,7 @@ Not:
 
 ## 4. İlk yeni model: MOSS-TTS-Nano ONNX
 
-- [ ] `MODEL-DOWNLOAD-PLAN.md` içindeki ilk bölümün komutlarını sırayla çalıştırın (763 MB, ayrıca Python paketleri).
+- [ ] [MODEL-DOWNLOAD-PLAN.md](../vf031-034/MODEL-DOWNLOAD-PLAN.md) içindeki ilk bölümün komutlarını sırayla çalıştırın (763 MB, ayrıca Python paketleri).
 - [ ] **Modeller** sayfasında adayı açıp **Dosyaları denetle**. Beklenen durum: "Gerçek model denemesine hazır".
 - [ ] Plandaki üç cümlelik karşılaştırma komutunu izinli bir referans kayıtla çalıştırın.
 

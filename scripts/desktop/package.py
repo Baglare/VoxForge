@@ -24,7 +24,7 @@ ELECTRON_VERSION = "45.7.0"
 ELECTRON_SHA256 = "911cf1d9f6f0af55971f53a3e316b5c22706eaba6c54095f976446932c3cfd82"  # Electron'un SHASUMS256.txt kaydı
 # Yalnız çekirdek ve ekranlar. Motor paketleri (torch, TTS, voxcpm) ve modeller pakete girmez.
 PACKAGES = ("fastapi", "uvicorn", "starlette", "pydantic", "python-multipart", "numpy", "scipy")
-CORE = ("voxforge", "scripts", "examples", "docs/DESKTOP.md", "docs/MODEL_MANAGER.md", "docs/GAME_VOICE_STUDIO.md", "docs/AI_DIRECTOR.md", "docs/EDITOR_BOOK_DUBBING.md", "docs/QUALITY_DIRECTOR.md")
+CORE = ("voxforge", "scripts", "examples", "docs/QUICKSTART.md", "docs/OTOMASYON.md", "docs/DESKTOP.md", "docs/MODEL_MANAGER.md", "docs/GAME_VOICE_STUDIO.md", "docs/AI_DIRECTOR.md", "docs/EDITOR_BOOK_DUBBING.md", "docs/QUALITY_DIRECTOR.md")
 SKIP_LIB = {"site-packages", "test", "tests", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "__pycache__", "pydoc_data"}
 PRIVATE = ("profiles/", "studio_projects/", "outputs/", "datasets/", "recordings/", "checkpoints/", "experiments/")
 PRIVATE_SUFFIX = (".wav", ".mp3", ".flac", ".m4a", ".safetensors", ".pth", ".pt", ".ckpt", ".gguf", ".onnx", ".sqlite3", ".db", ".env")
@@ -32,6 +32,7 @@ PRIVATE_SUFFIX = (".wav", ".mp3", ".flac", ".m4a", ".safetensors", ".pth", ".pt"
 README = """VoxForge {version}, taşınabilir sürüm adayı
 
 Açmak için VoxForge.exe dosyasını çalıştırın. Kurulum yapmaz, kayıt defterine yazmaz.
+Kısa kullanım: uygulamadaki Rehber sayfası veya resources\\core\\docs\\QUICKSTART.md dosyası.
 Program imzalanmamıştır; Windows ilk açılışta uyarı gösterebilir.
 
 Projeleriniz ve sesleriniz bu klasördeki data klasöründe durur. Yeni sürüme geçerken data klasörünü taşıyın.

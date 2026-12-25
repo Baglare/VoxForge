@@ -1,6 +1,8 @@
 # Model indirme planı
 
-Gece hiçbir model indirilmedi. Komutlar çalıştırılmadı; siz çalıştıracaksınız. C: sürücüsünde rapor sırasında 103 GB boş alan vardı.
+İki gece turunda da hiçbir model indirilmedi. Komutlar çalıştırılmadı; siz çalıştıracaksınız. 25 Aralık 2026'da C: sürücüsünde 94 GB boş alan vardı.
+
+Plandaki sürümler ve dosya adları `voxforge/models/manifests.json` ile karşılaştırıldı: eksik veya farklı olan yok. Adreslerin bugün hâlâ açık olduğu ağ kapalı olduğu için denetlenmedi.
 
 Komutları VoxForge klasöründe, sırayla çalıştırın. Aynı bilgiler programın **Modeller** sayfasında ve `voxforge/models/manifests.json` dosyasında, her dosyanın boyutu ve özetiyle durur.
 
@@ -11,7 +13,25 @@ Komutları VoxForge klasöründe, sırayla çalıştırın. Aynı bilgiler progr
 3. **VoxCPM2 GGUF.** Asıl merak edilen aday, fakat önce NVIDIA CUDA Toolkit kurulmalı; bu bilgisayarda yok. Q8, F16 ile aynı ses çözücüyü kullanır, ikisi birlikte 6,9 GB civarındadır.
 4. **MOSS-TTS-Nano PyTorch** yalnız ONNX sonucu ilginç çıkarsa. Bu depo `pytorch_model.bin` ve depo içi Python kodu içerir; sürüm sabitlidir ve özetler denetlenir, yine de ONNX daha temiz seçenektir.
 
-**İndirmeyin:** VoxCPM2 `7936080b`. README dışında kurulu `32279eff` sürümüyle bayt bayt aynıdır, 4,6 GB kazandırmaz. MOSS v1.5, MOSS Local v1.5 ve Fish Drama 3 bu ekran kartı için şimdilik kapalıdır.
+**İndirmeyin:** VoxCPM2 `7936080b`. README dışında kurulu `32279eff` sürümüyle bayt bayt aynıdır; kanıtı aşağıda. MOSS v1.5, MOSS Local v1.5 ve Fish Drama 3 bu ekran kartı için şimdilik kapalıdır.
+
+## VoxCPM2 neden yeniden indirilmiyor
+
+Kayıttaki iki sürümün yedi dosyasının boyutu ve özeti tek tek aynı. Kurulu ağırlık dosyasının özeti 25 Aralık 2026'da diskten yeniden hesaplandı:
+
+| Dosya | Boyut | SHA-256 | Kurulu dosya | `7936080b` kaydı |
+|---|---|---|---|---|
+| `model.safetensors` | 4.580.080.592 bayt | `f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d` | aynı | aynı |
+| `audiovae.pth` | 376.951.122 bayt | `94b5d51e107e0507d4acc976cfdadb64edd6fd06d1f751dadbf2fd1594274bf1` | bu turda yeniden hesaplanmadı | aynı |
+
+Yeni sürümü indirmek 4,6 GB harcar ve sesi değiştirmez.
+
+## Elle doğrulama
+
+İndirme bitince her model için iki adım yeter:
+
+1. **Modeller** sayfasında **Dosyaları denetle** ya da `voxforge.models check KİMLİK --hash`. Eksik, yanlış boyutlu ve içeriği farklı dosyalar tek tek yazılır.
+2. Durum "Kurulu, doğrulanmadı" olunca üç cümlelik deneme. Ses üretilirse durum "Kurulu, çalıştı" olur. Bu, sesin güzel olduğu anlamına gelmez.
 
 ## MOSS-TTS-Nano 100M (ONNX)
 
@@ -293,6 +313,17 @@ Denetleme, sonra üç cümlelik kısa deneme:
 | MOSS-TTS Local Transformer v1.5 (4B) `d6c6076c1640` https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5 | 9,12 GB | 9,1 GB ağırlık 8 GB karta tam sığmaz ve ayrıca MOSS-Audio-Tokenizer-v2 ister. Kuantize yerel yol doğrulanmadı. |
 | Fish Audio Drama 3 `9718202c34c2` https://huggingface.co/fishaudio/drama-3 | 41,50 GB | Yaklaşık 41 GB ve özel lisanslı; yalnız araştırma. Türkçe başarısı ve 8 GB uyumu bilinmiyor. |
 
-## CUDA Toolkit notu
+## CUDA Toolkit kime gerekli
 
-GGUF programı `-DGGML_CUDA=ON` ile derlenir. Visual Studio 2026 C++ araçları ve CMake kurulu, `nvcc` bulunamadı. CMake PATH'te değil; komutları **Developer PowerShell for VS** içinde çalıştırın. Toolkit'i NVIDIA'nın kendi sayfasından kurmak sizin kararınızdır: https://developer.nvidia.com/cuda-downloads. Derleme bu bilgisayarda hiç denenmedi.
+Yalnız **VoxCPM2 GGUF** için, o da ekran kartı sürümü derlenecekse. Kodda bunu isteyen tek satır plandaki `-DGGML_CUDA=ON` seçeneğidir.
+
+| Motor | CUDA Toolkit | Neden |
+|---|---|---|
+| VoxCPM2 (kurulu), Chatterbox, Freya, MOSS-Nano PyTorch | Gerekmez | PyTorch kendi CUDA dosyalarını taşır (`cu134`, `cu126`) |
+| MOSS-Nano ONNX | Gerekmez | İşlemcide çalışır |
+| VoxCPM2 GGUF, ekran kartı | **Gerekir** | `voxcpm2-cli` bu bilgisayarda derlenir; `nvcc` yok |
+| VoxCPM2 GGUF, işlemci | Gerekmez | `-DGGML_CUDA=ON` yazmadan derleyin, sonra `voxforge.models device voxcpm2-gguf-q8 cpu`. Hızı ölçülmedi |
+
+Visual Studio 2026 C++ araçları ve CMake kurulu, PATH'te değil; derleme komutlarını **Developer PowerShell for VS** içinde çalıştırın. Hangi Toolkit sürümünün bu Visual Studio ile çalıştığı **denenmedi**; kurmadan önce NVIDIA'nın sürüm notundaki desteklenen derleyici tablosuna bakın: https://developer.nvidia.com/cuda-downloads. Ekran kartı sürücüsü 621.47. Bu turda hiçbir şey kurulmadı veya derlenmedi.
+
+GGUF motoru her parçada programı yeniden açar. Bu yüzden ölçülen süre model yükünü de içerir ve kurulu VoxCPM2'nin RTF değeriyle doğrudan kıyaslanmaz.

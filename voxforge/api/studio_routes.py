@@ -327,6 +327,8 @@ def add_routes(app: FastAPI, core: Core, tickets: Tickets, tasks: Tasks, tools: 
         if action == "decide":
             choice = body.get("candidate")
             return rooms.decide(room_id, None if choice is None else int(choice), str(body.get("note") or ""))
+        if action == "sheet":
+            return file_result(rooms.sheet(room_id))
         raise unknown_action()
 
     @app.post("/api/scene")

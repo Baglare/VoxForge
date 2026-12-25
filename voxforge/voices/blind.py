@@ -191,12 +191,12 @@ class ListeningRooms:
         self._write(room)
         return room["decision"]
 
-    def sheet(self, room_id: str) -> dict[str, Any]:
-        """Every setting, seed, hash and score of a closed room, for the report."""
+    def sheet(self, room_id: str) -> Path:
+        """The record of a closed room: every setting, seed, hash and score, for the report."""
         room = self._read(room_id)
         if room["state"] != "closed":
             raise RoomError("Ayarlar, puanlama bitene kadar gizlidir.")
-        return room
+        return self._folder(room_id) / "room.json"
 
 
 def playground_maker(playground: Any, reference_of: Callable[[str], Path], controls_of: Callable[[dict[str, Any]], Any]) -> Maker:

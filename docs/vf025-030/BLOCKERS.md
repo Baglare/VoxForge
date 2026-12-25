@@ -4,7 +4,7 @@ Hiçbiri modelsiz geliştirmeyi durdurmadı. Her satırda devam için tek adım 
 
 | Konu | Durum | Neden | Devam |
 |---|---|---|---|
-| Yeni motorların gerçek denemesi | WAITING_MODEL | Dosyaları siz indireceksiniz | `MODEL-DOWNLOAD-PLAN.md` |
+| Yeni motorların gerçek denemesi | WAITING_MODEL | Dosyaları siz indireceksiniz | [MODEL-DOWNLOAD-PLAN.md](../vf031-034/MODEL-DOWNLOAD-PLAN.md) |
 | VoxCPM2 GGUF (F16, Q8) | WAITING_MODEL ve WAITING_RUNTIME | Program CUDA ile derlenmeli. Visual Studio 2026 C++ ve CMake kurulu, **NVIDIA CUDA Toolkit (nvcc) kurulu değil** | CUDA Toolkit kurun, sonra plandaki derleme komutları |
 | MOSS-TTS v1.5 (8B) | BLOCKED | 17 GB, tam yükleme 8 GB karta sığmaz; doğrulanmış düşük bellek yolu yok | 8 GB için ölçülmüş bir yol çıkınca yeniden bakılır |
 | MOSS-TTS Local v1.5 | BLOCKED | 9,12 GB, aynı neden | Aynı |

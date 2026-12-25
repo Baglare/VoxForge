@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,7 +102,7 @@ class VoiceToolTests(unittest.TestCase):
         self.assertEqual({row["name"] for row in closed["result"]}, {"Şimdiki ayar", "Başka tohum"})
         decision = rooms.decide(room, 1, "deneme")
         self.assertEqual((decision["human_accepted"], decision["enough_for_default"]), (False, False))  # deneme sesi kabul sayılmaz
-        self.assertTrue(all(clip["record"]["seed"] in (1234, 7919) and clip["sha256"] for clip in rooms.sheet(room)["clips"]))
+        self.assertTrue(all(clip["record"]["seed"] in (1234, 7919) and clip["sha256"] for clip in json.loads(rooms.sheet(room).read_text(encoding="utf-8"))["clips"]))
         self.assertEqual(VoxControls.from_dict({"cfg": 1.7, "steps": 15}).validated().cfg, 1.7)
 
     def test_scene_contract(self) -> None:
