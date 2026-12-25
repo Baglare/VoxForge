@@ -3,7 +3,7 @@ export type Dict = Record<string, any>;
 
 declare global {
   interface Window {
-    voxforge?: { desktop: true; chooseFolder(): Promise<string | null>; reveal(ticket: string): Promise<void> };
+    voxforge?: { desktop: true; chooseFolder(title?: string): Promise<string | null>; reveal(ticket: string): Promise<void>; microphone(on: boolean): Promise<void> };
   }
 }
 

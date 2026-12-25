@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { api, mediaUrl, STATES, type Dict } from "./api";
+import { api, clock, mediaUrl, STATES, type Dict } from "./api";
+import { t } from "./lang";
 
 /* ---- shared state ------------------------------------------------------------------------- */
-export interface Settings { pro: boolean; theme: "dark" | "light"; scale: number }
+export interface Settings { pro: boolean; theme: "dark" | "light"; scale: number; language: "tr" | "en"; guide_seen: boolean }
 export interface App { state: Dict; refresh(): void; settings: Settings; save(change: Partial<Settings>): void; notify(text: string, bad?: boolean): void }
 export const AppContext = createContext<App>(null!);
 export const useApp = () => useContext(AppContext);
@@ -92,7 +93,7 @@ export const usePlayer = () => useSyncExternalStore(player.subscribe, player.rea
 export function PlayButton({ ticket, text, who, label = "Dinle" }: { ticket: string | null; text: string; who?: string; label?: string }) {
   const now = usePlayer(), on = now.playing && now.track?.ticket === ticket;
   return (
-    <button type="button" className="play" disabled={!ticket} aria-label={on ? "Duraklat" : ticket ? label : "Ses yok"} title={on ? "Duraklat" : ticket ? label : "Ses yok"} onClick={() => ticket && player.toggle({ ticket, text, who })}>
+    <button type="button" className="play" disabled={!ticket} aria-label={t(on ? "Duraklat" : ticket ? label : "Ses yok")} title={t(on ? "Duraklat" : ticket ? label : "Ses yok")} onClick={() => ticket && player.toggle({ ticket, text, who })}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d={on ? "M3 2h4v12H3zM9 2h4v12H9z" : "M4 1.5v13l10-6.5z"} /></svg>
     </button>
   );
@@ -181,7 +182,7 @@ export function Strip(props: { ticket: string | null; text: string; who?: string
 
 export function State({ state, error }: { state: string; error?: string | null }) {
   const [label, tone] = STATES[state] ?? [state, "muted"];
-  return <span className={tone} title={error ?? undefined}>{label}</span>;
+  return <span className={tone} title={error ?? undefined}>{t(label)}</span>;
 }
 
 export function Quality({ report, full }: { report: Dict | null; full?: boolean }) {
@@ -199,19 +200,19 @@ export function Quality({ report, full }: { report: Dict | null; full?: boolean 
 
 /* ---- small parts ------------------------------------------------------------------------------ */
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+  return <label className="field"><span>{t(label)}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
 export function Select({ label, value, onChange, options, disabled, hint }: { label: string; value: string; onChange(value: string): void; options: [string, string, boolean?][]; disabled?: boolean; hint?: string }) {
   return (
     <Field label={label} hint={hint}>
       <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
-        {options.map(([key, text, off]) => <option key={key} value={key} disabled={off}>{text}</option>)}
+        {options.map(([key, text, off]) => <option key={key} value={key} disabled={off}>{t(text)}</option>)}
       </select>
     </Field>
   );
 }
 export function Check({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange(on: boolean): void; disabled?: boolean }) {
-  return <label className="check"><input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
+  return <label className="check"><input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />{t(label)}</label>;
 }
 export function Slider({ label, value, min, max, step, unit = "", onCommit }: { label: string; value: number; min: number; max: number; step: number; unit?: string; onCommit(value: number): void }) {
   const [shown, setShown] = useState(value);
@@ -224,7 +225,7 @@ export function Slider({ label, value, min, max, step, unit = "", onCommit }: { 
   );
 }
 export function Head({ title, children, text }: { title: string; text?: ReactNode; children?: ReactNode }) {
-  return <header className="head"><div><h1>{title}</h1>{text && <p>{text}</p>}</div>{children && <div className="row">{children}</div>}</header>;
+  return <header className="head"><div><h1>{t(title)}</h1>{text && <p>{text}</p>}</div>{children && <div className="row">{children}</div>}</header>;
 }
 export function Tabs({ value, onChange, items }: { value: string; onChange(value: string): void; items: [string, string][] }) {
   return (
@@ -235,7 +236,7 @@ export function Tabs({ value, onChange, items }: { value: string; onChange(value
       onChange(next[0]);
       (e.currentTarget.querySelector(`[data-tab="${next[0]}"]`) as HTMLElement | null)?.focus();
     }}>
-      {items.map(([key, label]) => <button key={key} type="button" role="tab" data-tab={key} aria-selected={key === value} tabIndex={key === value ? 0 : -1} onClick={() => onChange(key)}>{label}</button>)}
+      {items.map(([key, label]) => <button key={key} type="button" role="tab" data-tab={key} aria-selected={key === value} tabIndex={key === value ? 0 : -1} onClick={() => onChange(key)}>{t(label)}</button>)}
     </div>
   );
 }
@@ -243,9 +244,9 @@ export function Empty({ title, children }: { title: string; children: ReactNode 
   return <div className="empty"><h2>{title}</h2>{children}</div>;
 }
 export function Problem({ text, retry }: { text: string; retry?(): void }) {
-  return <div className="note bad" role="alert"><p>{text}</p>{retry && <button className="btn" type="button" onClick={retry}>Yeniden dene</button>}</div>;
+  return <div className="note bad" role="alert"><p>{text}</p>{retry && <button className="btn" type="button" onClick={retry}>{t("Yeniden dene")}</button>}</div>;
 }
-export function Loading() { return <p className="muted" role="status">Yükleniyor…</p>; }
+export function Loading() { return <p className="muted" role="status">{t("Yükleniyor…")}</p>; }
 
 export function Meter({ counts, total }: { counts: Dict; total: number }) {
   const part = (name: string) => ({ width: `${((counts[name] ?? 0) / Math.max(1, total)) * 100}%` });
@@ -273,7 +274,7 @@ export function FileButton({ label, accept, onFile, disabled, main }: { label: s
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <button type="button" className={main ? "btn main" : "btn"} disabled={disabled} onClick={() => input.current?.click()}>{label}</button>
+      <button type="button" className={main ? "btn main" : "btn"} disabled={disabled} onClick={() => input.current?.click()}>{t(label)}</button>
       <input ref={input} type="file" accept={accept} hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) onFile(file); }} />
     </>
   );
@@ -290,3 +291,71 @@ export function PickBar({ total, picked, onAll, children }: { total: number; pic
   return <div className="row" style={{ marginBottom: 10 }}><Check label={picked ? `${picked} satır seçili` : `Tümünü seç (${total})`} checked={picked > 0 && picked === total} onChange={onAll} />{children}</div>;
 }
 export const pairs = (value: Dict) => Object.entries(value) as [string, string][];
+
+/* ---- project steps: one band, filled as far as the work really is ------------------------------- */
+export interface Step { key: string; label: string; share: number; note: string; warn?: boolean }
+export function Steps({ base, now, items }: { base: string; now: string; items: Step[] }) {
+  return (
+    <nav className="steps" aria-label="Proje adımları">
+      <ol>{items.map((step, i) => (
+        <li key={step.key} className={step.share >= 1 ? "full" : undefined}>
+          <a href={`#/${base}/${step.key}`} aria-current={step.key === now ? "step" : undefined}>
+            <b>{i + 1}. {t(step.label)}</b><span className={step.warn ? "warn" : undefined}>{step.note}</span>
+            <i aria-hidden="true"><i style={{ width: `${Math.min(1, Math.max(0, step.share)) * 100}%` }} /></i>
+          </a>
+        </li>))}</ol>
+    </nav>
+  );
+}
+
+/** Long lists mount block by block as they come near the window. */
+export function Lazy<T>({ items, size = 40, height, render }: { items: T[]; size?: number; height: number; render(item: T, index: number): ReactNode }) {
+  const blocks = [];
+  for (let from = 0; from < items.length; from += size) blocks.push(<Block key={from} start={from < size} height={Math.min(size, items.length - from) * height}>{() => items.slice(from, from + size).map((item, i) => render(item, from + i))}</Block>);
+  return <>{blocks}</>;
+}
+function Block({ start, height, children }: { start: boolean; height: number; children(): ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), [near, setNear] = useState(start);
+  useEffect(() => {
+    if (near || !box.current) return;
+    const watch = new IntersectionObserver((seen) => { if (seen.some((item) => item.isIntersecting)) setNear(true); }, { rootMargin: "900px" });
+    watch.observe(box.current);
+    return () => watch.disconnect();
+  }, [near]);
+  return <div ref={box} className="block" style={near ? undefined : { height }}>{near && children()}</div>;
+}
+
+/** The rhythm of a sentence drawn from its own letters: vowels stand, consonants lean, commas breathe. Not a sound. */
+export function Rhythm({ text }: { text: string }) {
+  const bars = [...text.slice(0, 260)].map((char) => (/[aeıioöuüâîû]/i.test(char) ? 1 : /[.!?…]/.test(char) ? -3 : /[,;:]/.test(char) ? -2 : /\s/.test(char) ? -1 : /\p{L}|\d/u.test(char) ? 0.42 : 0.2));
+  let x = 0;
+  const path = bars.map((bar, i) => { if (bar < 0) { x += -bar * 5; return ""; } const tall = bar * (30 + 12 * Math.sin(i * 1.7)); x += 4; return `M${x} ${24 - tall / 2}v${tall}`; }).join("");
+  return <svg className="rhythm" viewBox={`0 0 ${Math.max(420, x + 6)} 48`} preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d={path} /></svg>;
+}
+
+export const TONES: Record<string, [string, string]> = { // durum: [renk, simge]
+  failed: ["bad", "M4 4l8 8M12 4l-8 8"], missing: ["muted", "M8 3a5 5 0 100 10A5 5 0 008 3"], working: ["warn", "M5 2h6L5 14h6z"], stale: ["warn", "M13 8a5 5 0 11-1.500-3.500M12 2v3H9"], problem: ["bad", "M8 2v7M8 12.500v.5"], suspect: ["warn", "M5.500 6a2.500 2.500 0 113.500 2.300c-.8.4-1 .9-1 1.700M8 12.700v.3"],
+  unchecked: ["info", "M3 8h10"], mock: ["test", "M3 4h10M8 4v9"], ok: ["info", "M3 8.500l3 3 7-7"], accepted: ["good", "M2 8.500l3 3 5-6M8 11.500l5.500-6"],
+};
+export function Mark({ state }: { state: string }) {
+  return <svg className={`icon ${TONES[state]?.[0] ?? "muted"}`} viewBox="0 0 16 16" aria-hidden="true"><path d={TONES[state]?.[1] ?? ""} /></svg>;
+}
+
+/** 1–5 as radio buttons, so arrow keys and screen readers work without extra code. */
+export function Rate({ name, label, value, onChange }: { name: string; label: string; value?: number; onChange(value: number): void }) {
+  return (
+    <fieldset className="rate"><legend>{label}</legend>
+      {[1, 2, 3, 4, 5].map((n) => <label key={n}><input type="radio" name={name} checked={value === n} onChange={() => onChange(n)} /><span>{n}</span></label>)}
+    </fieldset>
+  );
+}
+
+/** Asks for a folder with the system window; in a browser the path is typed. */
+export function FolderPick({ label, value, onPick, disabled }: { label: string; value: string; onPick(folder: string): void; disabled?: boolean }) {
+  const [typed, setTyped] = useState(value);
+  useEffect(() => setTyped(value), [value]);
+  return window.voxforge
+    ? <div className="row"><button type="button" className="btn" disabled={disabled} onClick={async () => { const chosen = await window.voxforge!.chooseFolder(label); if (chosen) onPick(chosen); }}>{label}</button><span className="muted path">{value || "Henüz seçilmedi"}</span></div>
+    : <div className="row end"><Field label={label}><input value={typed} onChange={(e) => setTyped(e.target.value)} /></Field><button type="button" className="btn" disabled={disabled || !typed.trim() || typed === value} onClick={() => onPick(typed)}>Klasörü kaydet</button></div>;
+}
+export const seconds = (value: number | null | undefined, none = "ölçülmedi") => (value === null || value === undefined ? none : clock(value));

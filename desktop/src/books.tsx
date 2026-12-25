@@ -2,21 +2,47 @@ import { useMemo, useState } from "react";
 import { api, clock, follow, form, task, type Dict } from "./api";
 import { AddVoice } from "./game";
 import { NoProjects, ProjectRow, SegmentStrip } from "./home";
-import { EngineSelect, Field, FileButton, Finished, go, Head, LanguageSelect, Loading, Meter, PickBar, Problem, Select, State, Strip, Tabs, useAction, useApp, useView, VoiceSelect } from "./ui";
+import { Lexicon, PlanStep, ProjectFiles, ProjectSteps, ReviewStep, RunButtons, Segmentation, useProject } from "./project";
+import { EngineSelect, Field, FileButton, Finished, go, Head, LanguageSelect, Lazy, Loading, PickBar, Problem, Select, State, Strip, Tabs, useAction, useApp, useView, VoiceSelect } from "./ui";
 
 export function Books({ path }: { path: string[] }) {
-  const slug = path[0] && path[0] !== "yeni-dublaj" ? path[0] : null, project = useView(slug ? `projects/${slug}` : null, (v) => v.running);
-  if (!slug) return <List dub={path[0] === "yeni-dublaj"} />;
-  if (project.error && !project.view) return <Problem text={project.error} retry={project.reload} />;
-  if (!project.view) return <Loading />;
-  return project.view.kind === "dub" ? <Dub slug={slug} project={project.view} reload={project.reload} /> : <Book slug={slug} view={project.view} reload={project.reload} />;
+  return path[0] && path[0] !== "yeni-dublaj" ? <Project slug={path[0]} step={path[1]} line={Number(path[2]) || 0} /> : <List dub={path[0] === "yeni-dublaj"} />;
+}
+
+function Project({ slug, step, line }: { slug: string; step?: string; line: number }) {
+  const project = useProject("kitap", slug, step), { plan, now } = project, { view, error, reload } = useView(`projects/${slug}`, (v) => v.running), library = useView("voices"), { busy, run } = useAction(), [tab, setTab] = useState("sesler"), [adding, setAdding] = useState({ voice: "", name: "" });
+  if ((error && !view) || (project.error && !plan)) return <Problem text={error || project.error} retry={() => { void reload(); void project.reload(); }} />;
+  if (!view || !plan) return <Loading />;
+  const dub = view.kind === "dub", both = async () => { await Promise.all([reload(), project.reload()]); }, start = () => (dub ? api(`dub/${slug}`, { action: "generate", segments: null }) : api(`projects/${slug}/run`, { action: "start", chapter: null }));
+  return (
+    <>
+      <Head title={view.name} text={view.engine === "mock" ? <span className="warn">Deneme sesi kullanılıyor; bip üretir, konuşma değildir.</span> : `${clock(view.duration_s)} ses hazır`}><a className="btn" href={`#/yonetmen/${encodeURIComponent(slug)}`}>Yönetmen</a><a className="btn" href={`#/editor/${encodeURIComponent(slug)}`}>Editör</a></Head>
+      <ProjectSteps base="kitap" slug={slug} now={now} plan={plan} />
+      {view.worker_error && <Problem text={view.worker_error} />}
+      {now === "ice-aktar" && (dub ? <Slots slug={slug} project={view} reload={both} /> : <section className="stack" style={{ maxWidth: 820 }}>
+        <h2>Metin alındı</h2><p>{view.total.toLocaleString("tr")} satır{view.chapters.length > 1 ? `, ${view.chapters.length} bölüm` : ""}. Metni Üret adımında satır satır düzeltebilirsiniz.</p>
+        {view.chapters.length > 1 && <ol className="how">{view.chapters.map((c: Dict) => <li key={c.id}>{c.title} <span className="muted">{view.segments.filter((s: Dict) => s.chapter_id === c.id).length} satır</span></li>)}</ol>}
+        <p className="muted">Konuşmaları karakterlere ayırmak için <a href={`#/yonetmen/${encodeURIComponent(slug)}`}>Yönetmen</a> öneri hazırlar; siz onaylamadan metin değişmez.</p>
+        <div><a className="btn main" href={`#/kitap/${encodeURIComponent(slug)}/karakter`}>Sesleri seç</a></div>
+        <Segmentation slug={slug} />
+      </section>)}
+      {now === "karakter" && <>
+        <Tabs value={tab} onChange={setTab} items={[["sesler", "Sesler"], ["sozluk", "Okunuş sözlüğü"]]} />
+        {tab === "sozluk" ? <Lexicon slug={slug} language={view.language} engine={view.engine} onChange={both} /> : <div className="split"><section>{view.voices.map((v: Dict, i: number) => <Strip key={v.key} ticket={v.audio} text={v.name} who="Projedeki ses" color={`var(--v${(i + 1) % 8})`} side={<span className="muted">{view.segments.filter((s: Dict) => s.voice_id === v.key).length} satır</span>} />)}{!view.voices.length && <p className="muted">{dub ? "Dublajdaki konuşanlar için ses ekleyin, sonra repliklere atayın." : "Yalnız anlatıcı var. Karakterler için ses ekleyin, sonra Üret adımında satırlara atayın."}</p>}</section><AddVoice slug={slug} library={library.view} busy={busy} adding={adding} setAdding={setAdding} run={run} reload={both} engine={view.engine} /></div>}
+      </>}
+      {now === "plan" && <PlanStep base="kitap" slug={slug} plan={plan} reload={both} start={start} />}
+      {now === "uret" && (dub ? <Slots slug={slug} project={view} reload={both} produce /> : <Text slug={slug} view={view} todo={plan.todo} reload={both} start={line} />)}
+      {now === "incele" && <ReviewStep base="kitap" slug={slug} onChange={both} />}
+      {now === "aktar" && <div className="stack"><ExportPanel slug={slug} chapters={dub ? [] : view.chapters} /><ProjectFiles slug={slug} /></div>}
+    </>
+  );
 }
 
 function List({ dub }: { dub: boolean }) {
   const { state } = useApp(), projects = useView<Dict[]>("projects", (list) => list.some((p) => p.running)), library = useView("voices"), { busy, run } = useAction();
   const [tab, setTab] = useState(dub ? "dublaj" : "kitap"), [value, setValue] = useState({ name: "", text: "", voice: "", preset: "normal", language: "tr", original: "en", engine: state.engines.find((e: Dict) => e.id === state.default_engine)?.runnable ? state.default_engine as string : "mock" });
   const [file, setFile] = useState<File | null>(null), set = (change: Partial<typeof value>) => setValue({ ...value, ...change });
-  const spec = state.engines.find((e: Dict) => e.id === value.engine), mine = projects.view?.filter((p) => p.kind !== "game");
+  const spec = state.engines.find((e: Dict) => e.id === value.engine), mine = projects.view?.filter((p) => p.kind !== "game" && p.kind !== "upgrade");
   const { notify } = useApp();
   const opened = (made: Dict) => { made.warnings?.forEach((text: string) => notify(text)); go(`kitap/${made.slug}`); };
   return (
@@ -51,42 +77,25 @@ function List({ dub }: { dub: boolean }) {
   );
 }
 
-export function RunButtons({ slug, view, reload, segments, chapter }: { slug: string; view: Dict; reload(): Promise<void>; segments: number[] | null; chapter?: number | null }) {
-  const { busy, run } = useAction(), act = (action: string, extra: Dict = {}, done?: string) => run(async () => { await api(`projects/${slug}/run`, { action, ...extra }); await reload(); }, done);
-  if (view.running) return <><button type="button" className="btn" disabled={busy} onClick={() => act("pause", {}, "Bu satırdan sonra duracak")}>Duraklat</button><button type="button" className="btn danger" disabled={busy} onClick={() => act("stop", {}, "Sıra boşaltıldı")}>Durdur</button></>;
-  return <>{view.counts.queued ? <button type="button" className="btn" disabled={busy} onClick={() => act("resume")}>Kaldığı yerden sür</button> : null}<button type="button" className="btn main" disabled={busy} onClick={() => act("start", segments ? { segments } : { chapter: chapter ?? null })}>{segments ? `Seçili ${segments.length} satırı üret` : chapter ? "Bu bölümü üret" : "Eksikleri üret"}</button></>;
-}
-
-function Book({ slug, view, reload }: { slug: string; view: Dict; reload(): Promise<void> }) {
-  const [tab, setTab] = useState("metin"), [chapter, setChapter] = useState<number | null>(view.chapters.length > 1 ? view.chapters[0].id : null), [picked, setPicked] = useState<Set<number>>(new Set()), [open, setOpen] = useState(0), [search, setSearch] = useState("");
-  const { busy, run } = useAction(), library = useView("voices"), [adding, setAdding] = useState({ voice: "", name: "" }), [lexicon, setLexicon] = useState(view.lexicon as string);
-  const names = useMemo(() => [null, ...view.voices.map((v: Dict) => v.key)], [view.voices]);
+function Text({ slug, view, todo, reload, start }: { slug: string; view: Dict; todo: number; reload(): Promise<void>; start: number }) {
+  const at = view.segments.find((s: Dict) => s.id === start);
+  const [chapter, setChapter] = useState<number | null>(at?.chapter_id ?? (view.chapters.length > 1 ? view.chapters[0].id : null)), [picked, setPicked] = useState<Set<number>>(new Set()), [open, setOpen] = useState(start), [search, setSearch] = useState(at ? at.source_text.slice(0, 40) : "");
+  const { busy, run } = useAction(), names = useMemo(() => [null, ...view.voices.map((v: Dict) => v.key)], [view.voices]);
   const needle = search.toLocaleLowerCase("tr"), segments = (view.segments as Dict[]).filter((s) => (chapter === null || s.chapter_id === chapter) && s.source_text.toLocaleLowerCase("tr").includes(needle));
-  const chosen = segments.filter((s) => picked.has(s.id)).map((s) => s.id as number);
+  const chosen = segments.filter((s) => picked.has(s.id)).map((s) => s.id as number), here = segments.filter((s) => s.state !== "done").length;
   const change = (changes: Dict, done: string) => run(async () => { await api(`projects/${slug}/segments`, { segments: chosen, changes }); await reload(); }, done);
   return (
     <>
-      <Head title={view.name} text={<>{view.counts.done ?? 0} / {view.total} satır hazır, {clock(view.duration_s)} ses{view.engine === "mock" && <span className="warn">. TEST sesi kullanılıyor.</span>}</>}>
-        <a className="btn" href={`#/yonetmen/${encodeURIComponent(slug)}`}>Yönetmende aç</a><a className="btn" href={`#/editor/${encodeURIComponent(slug)}`}>Editörde aç</a><RunButtons slug={slug} view={view} reload={reload} segments={chosen.length ? chosen : null} chapter={chapter} />
-      </Head>
-      <Meter counts={view.counts} total={view.total} />
-      {view.worker_error && <Problem text={view.worker_error} />}
-      <div style={{ height: 16 }} />
-      <Tabs value={tab} onChange={setTab} items={[["metin", "Metin"], ["sesler", "Sesler"], ["sozluk", "Okunuş sözlüğü"], ["aktar", "Dışa aktar"]]} />
-      {tab === "metin" && <>
-        <div className="row" style={{ marginBottom: 14 }}>
-          {view.chapters.length > 1 && <Select label="Bölüm" value={String(chapter ?? "")} onChange={(v) => setChapter(v ? Number(v) : null)} options={[["", "Bütün kitap"], ...view.chapters.map((c: Dict) => [String(c.id), c.title] as [string, string])]} />}
-          <Field label="Ara"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></Field>
-        </div>
-        <PickBar total={segments.length} picked={chosen.length} onAll={(on) => setPicked(new Set(on ? segments.map((s) => s.id) : []))}>
-          <label className="row" style={{ gap: 8 }}><span className="muted">Ses</span><select style={{ width: "auto" }} disabled={busy || !chosen.length} value="?" onChange={(e) => change({ voice: e.target.value }, "Ses atandı")}><option value="?" disabled>Seçin</option><option value="">Anlatıcı</option>{view.voices.map((v: Dict) => <option key={v.key} value={v.key}>{v.name}</option>)}</select></label>
-        </PickBar>
-        {segments.map((item) => <SegmentStrip key={item.id} slug={slug} item={item} voices={view.voices} names={names} engine={view.engine} picked={picked.has(item.id)} open={open === item.id} onOpen={() => setOpen(open === item.id ? 0 : item.id)} reload={reload}
-          onPick={(on) => setPicked((old) => { const next = new Set(old); if (on) next.add(item.id); else next.delete(item.id); return next; })} />)}
-      </>}
-      {tab === "sesler" && <div className="split"><section>{view.voices.map((v: Dict, i: number) => <Strip key={v.key} ticket={v.audio} text={v.name} who="Projedeki ses" color={`var(--v${(i + 1) % 8})`} side={<span className="muted">{view.segments.filter((s: Dict) => s.voice_id === v.key).length} satır</span>} />)}{!view.voices.length && <p className="muted">Yalnız anlatıcı var. Karakterler için ses ekleyin, sonra Metin sekmesinde satırlara atayın.</p>}</section><AddVoice slug={slug} library={library.view} busy={busy} adding={adding} setAdding={setAdding} run={run} reload={reload} engine={view.engine} /></div>}
-      {tab === "sozluk" && <section className="stack" style={{ maxWidth: 760 }}><Field label="Okunuş sözlüğü" hint="Her satıra bir kural: ~ NATO = nato. Büyük harfe duyarlı kural için ! kullanın."><textarea style={{ minHeight: 220 }} value={lexicon} onChange={(e) => setLexicon(e.target.value)} /></Field><div><button type="button" className="btn main" disabled={busy || view.running || lexicon === view.lexicon} onClick={() => run(async () => { await api(`projects/${slug}/lexicon`, { text: lexicon }, "PUT"); await reload(); }, "Sözlük kaydedildi")}>Sözlüğü kaydet</button></div></section>}
-      {tab === "aktar" && <ExportPanel slug={slug} chapters={view.chapters} />}
+      <div className="row end" style={{ marginBottom: 14 }}>
+        {view.chapters.length > 1 && <Select label="Bölüm" value={String(chapter ?? "")} onChange={(v) => setChapter(v ? Number(v) : null)} options={[["", "Bütün kitap"], ...view.chapters.map((c: Dict) => [String(c.id), c.title] as [string, string])]} />}
+        <Field label="Ara"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} /></Field>
+        <RunButtons slug={slug} view={view as any} reload={reload} disabled={!chosen.length && !(chapter ? here : todo)} label={chosen.length ? `Seçili ${chosen.length} satırı üret` : chapter ? "Bu bölümü üret" : todo ? `Eksik ${todo} satırı üret` : "Eksik satır yok"} start={() => api(`projects/${slug}/run`, { action: "start", ...(chosen.length ? { segments: chosen } : { chapter }) })} />
+      </div>
+      <PickBar total={segments.length} picked={chosen.length} onAll={(on) => setPicked(new Set(on ? segments.map((s) => s.id) : []))}>
+        <label className="row" style={{ gap: 8 }}><span className="muted">Ses</span><select style={{ width: "auto" }} disabled={busy || !chosen.length} value="?" onChange={(e) => change({ voice: e.target.value }, "Ses atandı")}><option value="?" disabled>Seçin</option><option value="">Anlatıcı</option>{view.voices.map((v: Dict) => <option key={v.key} value={v.key}>{v.name}</option>)}</select></label>
+      </PickBar>
+      <Lazy items={segments} height={79} render={(item) => <SegmentStrip key={item.id} slug={slug} item={item} voices={view.voices} names={names} engine={view.engine} picked={picked.has(item.id)} open={open === item.id} onOpen={() => setOpen(open === item.id ? 0 : item.id)} reload={reload}
+        onPick={(on) => setPicked((old) => { const next = new Set(old); if (on) next.add(item.id); else next.delete(item.id); return next; })} />} />
     </>
   );
 }
@@ -111,7 +120,6 @@ export function ExportPanel({ slug, chapters }: { slug: string; chapters: Dict[]
             const start = await api(`editor/${slug}`, { action: "export", format, channels: Number(channels), each_chapter: scope === "each", chapter: scope && scope !== "each" ? Number(scope) : null });
             setJob(start); await follow(`exports/${start.id}`, setJob);
           })}>Dışa aktar</button>}
-        <button type="button" className="btn" disabled={busy} onClick={() => run(async () => setJob({ state: "done", result: [await task(await api(`projects/${slug}/backup`, {}))] }), "Yedek hazır")}>Projeyi yedekle</button>
       </div>
       {going && <progress value={job!.progress} max={1} aria-label="Dışa aktarma ilerlemesi" />}
       {job?.state === "cancelled" && <p className="warn">Dışa aktarma iptal edildi. Önceki dosyalar duruyor.</p>}
@@ -120,8 +128,9 @@ export function ExportPanel({ slug, chapters }: { slug: string; chapters: Dict[]
   );
 }
 
-function Dub({ slug, project, reload }: { slug: string; project: Dict; reload(): Promise<void> }) {
-  const dub = useView(`dub/${slug}`, (v) => v.running), { busy, run } = useAction(), library = useView("voices"), [texts, setTexts] = useState<Record<number, string>>({}), [picked, setPicked] = useState<Set<number>>(new Set()), [tab, setTab] = useState("replikler"), [adding, setAdding] = useState({ voice: "", name: "" });
+/** Dubbing lines: translation, timing and voice in one list. */
+function Slots({ slug, project, reload, produce }: { slug: string; project: Dict; reload(): Promise<void>; produce?: boolean }) {
+  const dub = useView(`dub/${slug}`, (v) => v.running), { busy, run } = useAction(), [texts, setTexts] = useState<Record<number, string>>({}), [picked, setPicked] = useState<Set<number>>(new Set());
   const { notify } = useApp(), both = async () => { await Promise.all([dub.reload(), reload()]); };
   if (dub.error && !dub.view) return <Problem text={dub.error} retry={dub.reload} />;
   if (!dub.view) return <Loading />;
@@ -129,13 +138,9 @@ function Dub({ slug, project, reload }: { slug: string; project: Dict; reload():
   const names = [null, ...dub.view.voices.map((v: Dict) => v.key)];
   return (
     <>
-      <Head title={project.name} text={<>{slots.filter((s) => s.translated).length} / {slots.length} replik çevrildi, {slots.filter((s) => s.fits).length} tanesi zamanına sığıyor{project.engine === "mock" && <span className="warn">. TEST sesi kullanılıyor.</span>}</>}>
-        <a className="btn" href={`#/editor/${encodeURIComponent(slug)}`}>Editörde aç</a>
-        {dub.view.running ? <RunButtons slug={slug} view={project} reload={both} segments={null} /> : <button type="button" className="btn main" disabled={busy || dirty > 0} onClick={() => run(async () => { await api(`dub/${slug}`, { action: "generate", segments: chosen.length ? chosen : null }); await both(); })}>{chosen.length ? `Seçili ${chosen.length} repliği üret` : "Eksikleri üret"}</button>}
-      </Head>
-      <Tabs value={tab} onChange={setTab} items={[["replikler", "Replikler"], ["sesler", "Sesler"], ["aktar", "Dışa aktar"]]} />
-      {project.worker_error && <Problem text={project.worker_error} />}
-      {tab === "sesler" ? <AddVoice slug={slug} library={library.view} busy={busy} adding={adding} setAdding={setAdding} run={run} reload={both} engine={dub.view.engine} /> : tab === "aktar" ? <ExportPanel slug={slug} chapters={[]} /> : <>
+      <div className="row end" style={{ marginBottom: 14 }}><p className="grow">{slots.filter((s) => s.translated).length} / {slots.length} replik çevrildi, {slots.filter((s) => s.fits).length} tanesi zamanına sığıyor.</p>
+        {produce && <RunButtons slug={slug} view={{ ...project, running: dub.view.running } as any} reload={both} disabled={dirty > 0} label={dirty ? "Önce çevirileri kaydedin" : chosen.length ? `Seçili ${chosen.length} repliği üret` : "Eksikleri üret"} start={() => api(`dub/${slug}`, { action: "generate", segments: chosen.length ? chosen : null })} />}</div>
+      <>
         <PickBar total={slots.length} picked={chosen.length} onAll={(on) => setPicked(new Set(on ? slots.map((s) => s.segment_id) : []))}>
           <button type="button" className={dirty ? "btn main" : "btn"} disabled={busy || !dirty} onClick={() => run(async () => { await api(`dub/${slug}`, { action: "translate", texts }); setTexts({}); await both(); }, "Çeviri kaydedildi")}>{dirty ? `${dirty} çeviriyi kaydet` : "Çeviri kayıtlı"}</button>
           <FileButton label="Çevrilmiş altyazı al" accept=".srt,.vtt" disabled={busy} onFile={(subtitles) => run(async () => { const report = await api(`dub/${slug}/translation`, form({ subtitles })); await both(); notify(`${report.changed} replik değişti. ${report.unmatched_ms.length ? `${report.unmatched_ms.length} altyazının zamanı hiçbir replikle eşleşmedi. ` : ""}${report.untranslated} replik çeviri bekliyor.`, report.unmatched_ms.length > 0); })} />
@@ -150,8 +155,7 @@ function Dub({ slug, project, reload }: { slug: string; project: Dict; reload():
             {slot.problems.map((text: string) => <p key={text} className="warn" style={{ marginTop: 6 }}>{text}</p>)}
           </Strip>
         ))}
-      </>}
+      </>
     </>
   );
 }
-

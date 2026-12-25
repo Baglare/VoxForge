@@ -58,6 +58,8 @@ class NewScreensApiTests(unittest.TestCase):
         lines = self.post(f"loc/{slug}", action="plan", languages=["tr", "en"])
         self.assertEqual(lines["counts"]["new"], 16)
         self.post(f"loc/{slug}", action="lines", languages=["tr", "en"], token=lines["token"])
+        todo = self.call("GET", f"plan/{slug}")
+        self.assertEqual((todo["todo"], todo["blockers"], todo["estimate"]["work_seconds"]), (16, [], None))
         self.post(f"game/{slug}/action", action="generate")
         self.assertTrue(any(item["slug"] == slug for item in self.call("GET", "jobs")["queues"]) or not self.core.studio.is_running(slug))
         self.core.studio.wait(slug)
@@ -104,6 +106,7 @@ class NewScreensApiTests(unittest.TestCase):
         self.assertNotIn(str(self.root), str(card))
         character = self.post("characters", action="create", name="Ben")["id"]
         version = self.post(f"recordings/{card['id']}", action="character", card=character, version=card["versions"][0]["id"])["id"]
+        self.assertEqual(self.call("GET", f"characters/{character}/usage"), [])
         self.assertIn(self.post("inspect", voice=f"version:{character}:{version}")["level"], ("good", "care"))
 
         voices = [{"name": name, "engine": "mock", "seed": seed} for name, seed in (("Bir", 1), ("İki", 2))]

@@ -24,7 +24,7 @@ from voxforge.api.core import Core, Tasks, Tickets
 from voxforge.director.llm import OllamaModel, installed_models
 from voxforge.playground.prosody import VoxControls
 from voxforge.quality import reference
-from voxforge.studio import adaptive, builds, heatmap, resegment, visemes
+from voxforge.studio import adaptive, builds, heatmap, production, resegment, visemes
 from voxforge.studio.lexicon import PronunciationLab
 from voxforge.studio.service import EXPORTS_DIRNAME, StudioError
 from voxforge.text.semantic import MODES as SEGMENTATIONS, compare
@@ -110,6 +110,10 @@ def add_routes(app: FastAPI, core: Core, tickets: Tickets, tasks: Tasks, tools: 
 
             return tasks.start("export", "Klasöre aktarma", work, project=slug)
         raise unknown_action()
+
+    @app.get("/api/plan/{slug}")
+    def production_plan(slug: str) -> dict:
+        return production.plan(game, core.builds, slug)
 
     # ---- quality map, acceptance, alternatives -----------------------------------------------------
     @app.get("/api/quality/{slug}")
@@ -243,6 +247,20 @@ def add_routes(app: FastAPI, core: Core, tickets: Tickets, tasks: Tasks, tools: 
             _, card, version = key.split(":", 2)
             return Path(core.characters.version(card, version)["wav"])
         return tools.reference_of(key)
+
+    @app.get("/api/characters/{card}/usage")
+    def character_usage(card: str) -> list:
+        """Projects that hold a copy of one of this character's voice versions."""
+        versions = {version["id"]: version for version in core.characters.get(card)["versions"]}
+        found = []
+        for name, slug in studio.list_projects():
+            try:
+                for voice in studio.open(slug).voices().values():
+                    if voice["design_version"] in versions:
+                        found.append({"project": name, "slug": slug, "voice": voice["name"], "version": voice["design_version"]})
+            except Exception:  # noqa: BLE001 - açılamayan proje kullanım listesini gizlemez
+                found.append({"project": name, "slug": slug, "voice": None, "version": None})
+        return found
 
     @app.post("/api/inspect")
     def inspect(body: dict = J) -> dict:

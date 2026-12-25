@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, clock, form, task, type Dict } from "./api";
+import { Inspection, RecordingStudio } from "./recording";
 import { Check, Empty, Field, FileButton, Head, LanguageSelect, Loading, pairs, Problem, Select, Strip, Tabs, useAction, useApp, useView, VoiceSelect } from "./ui";
 
 export function Voices({ path }: { path: string[] }) {
@@ -7,9 +8,9 @@ export function Voices({ path }: { path: string[] }) {
   return (
     <>
       <Head title="Ses kütüphanesi" text="Yalnız kendi sesinizi, izinli veya lisanslı bir sesi ekleyin. Sesler bu bilgisayardan çıkmaz." />
-      <Tabs value={tab} onChange={setTab} items={[["kayitlar", "Kayıtlı sesler"], ["tasarim", "Ses tasarla"], ["karakterler", "Karakterler"]]} />
+      <Tabs value={tab} onChange={setTab} items={[["kayitlar", "Kayıtlı sesler"], ["studyo", "Kayıt stüdyosu"], ["tasarim", "Ses tasarla"], ["karakterler", "Karakterler"]]} />
       {view.error ? <Problem text={view.error} retry={view.reload} /> : !view.view ? <Loading />
-        : tab === "tasarim" ? <Design reload={view.reload} /> : tab === "karakterler" ? <Characters view={view.view} reload={view.reload} /> : <Saved view={view.view} reload={view.reload} />}
+        : tab === "studyo" ? <RecordingStudio characters={view.view.characters} reload={view.reload} /> : tab === "tasarim" ? <Design reload={view.reload} /> : tab === "karakterler" ? <Characters view={view.view} reload={view.reload} /> : <Saved view={view.view} reload={view.reload} />}
     </>
   );
 }
@@ -41,11 +42,13 @@ function Saved({ view, reload }: { view: Dict; reload(): Promise<void> }) {
 }
 
 function Edit({ item, reload }: { item: Dict; reload(): Promise<void> }) {
-  const { busy, run } = useAction(), [name, setName] = useState(item.name as string), [ask, setAsk] = useState<Dict | null>(null), [typed, setTyped] = useState(""), [force, setForce] = useState(false);
+  const { busy, run } = useAction(), [name, setName] = useState(item.name as string), [ask, setAsk] = useState<Dict | null>(null), [typed, setTyped] = useState(""), [force, setForce] = useState(false), [report, setReport] = useState<Dict | null>(null);
   return (
     <div className="stack">
       <div className="row end"><Field label="Ad"><input value={name} onChange={(e) => setName(e.target.value)} /></Field><button type="button" className="btn" disabled={busy || !name.trim() || name === item.name} onClick={() => run(async () => { await api("voices/rename", { key: item.key, name }); await reload(); }, "Ad değişti")}>Adı kaydet</button></div>
       {item.text && <p className="muted">Örnek metin: <span style={{ fontFamily: "var(--spoken)" }}>{item.text}</span></p>}
+      <div><button type="button" className="btn" disabled={busy} onClick={() => run(async () => setReport(await api("inspect", { voice: item.key })))}>{busy ? "Ölçülüyor…" : "Kaydın uygunluğunu ölç"}</button></div>
+      {report && <Inspection report={report} />}
       {!ask ? <div><button type="button" className="btn danger" onClick={() => run(async () => setAsk(await api("voices/usages", { key: item.key })))}>Sesi kaldır</button></div> : (
         <div className="stack note">
           <p>Ses VoxForge çöp klasörüne taşınır; projelerdeki kopyalar kalır.{ask.text && ` Kullanıldığı yer: ${ask.text}.`}</p>
@@ -76,13 +79,15 @@ function Design({ reload }: { reload(): Promise<void> }) {
 }
 
 function Characters({ view, reload }: { view: Dict; reload(): Promise<void> }) {
-  const { state } = useApp(), { busy, run } = useAction(), [name, setName] = useState(""), [open, setOpen] = useState("");
+  const { state } = useApp(), { busy, run } = useAction(), [name, setName] = useState(""), [open, setOpen] = useState(""), [used, setUsed] = useState<{ card: string; places: Dict[]; remove: boolean } | null>(null);
+  const look = (card: Dict, remove: boolean) => run(async () => setUsed({ card: card.id, places: await api(`characters/${card.id}/usage`), remove }));
   return (
     <div className="split">
       <section className="stack">
         {view.characters.map((card: Dict, i: number) => (
           <article key={card.id} className="panel stack" style={{ "--hue": `var(--v${i % 8})` } as React.CSSProperties}>
-            <div className="row"><h2 className="grow" style={{ color: "var(--hue)" }}>{card.name}</h2><button type="button" className="btn quiet" aria-expanded={open === card.id} onClick={() => setOpen(open === card.id ? "" : card.id)}>Ses sürümü ekle</button></div>
+            <div className="row"><h2 className="grow" style={{ color: "var(--hue)" }}>{card.name}</h2><button type="button" className="btn quiet" aria-expanded={open === card.id} onClick={() => setOpen(open === card.id ? "" : card.id)}>Ses sürümü ekle</button><button type="button" className="btn quiet" disabled={busy} onClick={() => look(card, false)}>Nerede kullanılıyor?</button><button type="button" className="btn quiet danger" disabled={busy} onClick={() => look(card, true)}>Arşivle</button></div>
+            {used && used.card === card.id && <div className="note stack"><p>{used.places.length ? `Kullanan projeler: ${[...new Set(used.places.map((p) => p.project))].join(", ")}. Projelerdeki ses kopyaları aynen kalır.` : "Hiçbir projede kullanılmıyor."}</p><div className="row">{used.remove && <button type="button" className="btn danger" disabled={busy} onClick={() => run(async () => { await api("characters", { action: "archive", card: card.id }); setUsed(null); await reload(); }, "Karakter arşivlendi")}>Karakteri arşivle</button>}<button type="button" className="btn quiet" onClick={() => setUsed(null)}>Kapat</button></div></div>}
             {card.description && <p className="muted">{card.description}</p>}
             {card.versions.map((version: Dict) => (
               <Strip key={version.id} ticket={version.audio} text={version.transcript || `${state.styles[version.style]} ses`} who={card.name} color={`var(--v${i % 8})`} info={<><span>{state.languages[version.language] ?? version.language}</span><span>{state.styles[version.style]}</span><span>{state.permissions.voice[version.permission]}</span></>}

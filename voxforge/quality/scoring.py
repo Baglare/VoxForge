@@ -57,11 +57,11 @@ def recommend(takes: list[dict[str, Any]], active: int) -> dict[str, Any]:
     current = next((take for take in takes if take["id"] == active), None)
     usable = [take for take in takes if take["score"]["checked"] and take.get("available", True)]
     if current is None or not current["score"]["checked"] or len(usable) < 2:
-        return {"take": None, "reason": "Karşılaştırmak için en az iki denetlenmiş take gerekir.", "confidence": "none"}
+        return {"take": None, "reason": "Karşılaştırmak için en az iki denetlenmiş kayıt gerekir.", "confidence": "none"}
     usable = [take for take in usable if take["score"]["text_checked"] == current["score"]["text_checked"]]
     best = min(usable, key=lambda take: (take["score"]["points"], take["id"] != active, take["id"]))
     gain = round(current["score"]["points"] - best["score"]["points"], 2)
     if best["id"] == active or gain < MARGIN:
-        return {"take": None, "reason": "Etkin take'ten belirgin iyi bir aday yok.", "confidence": "low"}
+        return {"take": None, "reason": "Kullanılan kayıttan belirgin iyi bir aday yok.", "confidence": "low"}
     lighter = [layer["label"] for layer, other in zip(current["score"]["layers"], best["score"]["layers"]) if layer["points"] - other["points"] >= 0.5]
     return {"take": best["id"], "gain": gain, "confidence": "medium" if current["score"]["text_checked"] and gain >= 3 else "low", "reason": f"Daha az sorun: {', '.join(lighter) or 'genel'}. Dinleyip karar verin."}

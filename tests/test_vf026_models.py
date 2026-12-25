@@ -69,7 +69,7 @@ class RegistryTests(RegistryFixture):
         report = self.registry.check(variant)
         self.assertEqual((report["status"], report["installed"]), ("WAITING_MODEL", False))
         self.assertIn("sub/base.gguf", report["problems"][0])
-        with self.assertRaisesRegex(ModelError, "Model dosyası bekleniyor"):
+        with self.assertRaisesRegex(ModelError, "Eksik model"):
             self.registry.launch(variant, "cuda")
 
         self.place(b"short")

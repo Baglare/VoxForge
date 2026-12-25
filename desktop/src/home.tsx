@@ -1,116 +1,124 @@
 import { useState } from "react";
 import { api, clock, STATES, task, type Dict } from "./api";
-import { EngineSelect, Empty, Field, go, Head, LanguageSelect, Loading, Meter, Problem, Quality, Select, State, Strip, useAction, useApp, useView, VoiceSelect } from "./ui";
+import { t } from "./lang";
+import { Check, EngineSelect, Empty, Field, Finished, go, Head, LanguageSelect, Loading, Meter, player, Problem, Quality, Rhythm, Select, State, Strip, useAction, useApp, useView, VoiceSelect } from "./ui";
 
-export const KINDS: Record<string, [string, string]> = { book: ["Kitap", "kitap"], game: ["Oyun sesleri", "oyun"], dub: ["Dublaj", "kitap"], broken: ["Açılamıyor", "kitap"] };
+export const KINDS: Record<string, [string, string]> = { book: ["Kitap", "kitap"], game: ["Oyun sesleri", "oyun"], dub: ["Dublaj", "kitap"], upgrade: ["Eski biçim", "yukselt"], broken: ["Açılamıyor", "kitap"] };
 
-export function ProjectRow({ item }: { item: Dict }) {
+export function ProjectRow({ item, to }: { item: Dict; to?: string }) {
   const { state } = useApp(), [kind, page] = KINDS[item.kind] ?? KINDS.book!;
-  const engine = state.engines.find((e: Dict) => e.id === item.engine)?.label ?? item.engine;
+  const engine = state.engines.find((e: Dict) => e.id === item.engine)?.label ?? item.engine, old = item.kind === "upgrade";
   return (
-    <a className="project" href={item.kind === "broken" ? undefined : `#/${page}/${encodeURIComponent(item.slug)}`}>
+    <a className="project" href={item.kind === "broken" ? undefined : `#/${old ? page : to ?? page}/${encodeURIComponent(item.slug)}`}>
       <b>{item.name}</b>
-      <span className={item.running ? "warn" : "muted"}>{item.running ? "Üretiliyor" : `${item.counts.done ?? 0} / ${item.total} satır`}</span>
-      <span className={item.error ? "bad" : "muted"}>{item.error ?? `${kind}, ${engine}${item.duration_s ? `, ${clock(item.duration_s)} ses` : ""}`}</span>
-      <Meter counts={item.counts} total={item.total} />
+      <span className={item.running || old ? "warn" : "muted"}>{old ? "Eski biçim, onayınızı bekliyor" : item.running ? "Üretiliyor" : `${item.counts.done ?? 0} / ${item.total} satır`}</span>
+      <span className={item.error ? "bad" : "muted"}>{item.error ?? (old ? "Yedek alınarak yükseltilir; ne olacağını görmek için açın" : `${kind}, ${engine}${item.duration_s ? `, ${clock(item.duration_s)} ses` : ""}`)}</span>
+      {!old && <Meter counts={item.counts} total={item.total} />}
     </a>
   );
 }
 
+const PLACEHOLDER = "Liman bu gece fazla sessiz. Kimse adını söylemiyor.";
+
 export function Home() {
-  const { state } = useApp(), projects = useView<Dict[]>("projects", (list) => list.some((item) => item.running));
+  const { state, settings, save } = useApp(), projects = useView<Dict[]>("projects", (list) => list.some((item) => item.running)), jobs = useView("jobs", (v) => v.tasks.some((x: Dict) => x.state === "running"));
   const [text, setText] = useState("");
-  const main = state.engines.find((item: Dict) => item.id === state.default_engine);
-  const start = () => { sessionStorage.setItem("voxforge-text", text); go("hizli"); };
+  const main = state.engines.find((item: Dict) => item.id === state.default_engine), start = () => { sessionStorage.setItem("voxforge-text", text || PLACEHOLDER); go("hizli"); };
+  const recent = jobs.view?.tasks.slice(0, 6) ?? [];
   return (
     <>
-      <form className="prompt" onSubmit={(e) => { e.preventDefault(); start(); }}>
-        <label htmlFor="soz">Ne söylensin?</label>
-        <textarea id="soz" value={text} onChange={(e) => setText(e.target.value)} placeholder="Liman bu gece fazla sessiz. Kimse adını söylemiyor." onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) start(); }} />
-        <div className="row" style={{ marginTop: 14 }}><button className="btn main" disabled={!text.trim()}>Ses ve motor seç</button><span className="muted">Ctrl+Enter ile devam edin</span></div>
-      </form>
+      {!settings.guide_seen && <div className="row hello"><p className="grow">İlk kez mi açıyorsunuz? Üç kısa akış, model ekleme ve test sesi ile gerçek sesin farkı rehberde.</p><a className="btn" href="#/rehber">{t("Rehberi aç")}</a><button type="button" className="btn quiet" onClick={() => save({ guide_seen: true })}>{t("Gizle")}</button></div>}
+      {!main?.runnable && <p className="note row"><span className="grow">Gerçek ses modeli hazır değil: {main?.status_label}. Deneme sesiyle bütün adımları gezebilirsiniz; konuşma yerine bip üretir.</span><a className="btn" href="#/modeller">{t("Modelleri yönet")}</a></p>}
+      <div className="doors">
+        <form className="door say" onSubmit={(e) => { e.preventDefault(); start(); }}>
+          <label htmlFor="soz">{t("Ne söylensin?")}</label>
+          <Rhythm text={text || PLACEHOLDER} />
+          <textarea id="soz" value={text} rows={2} onChange={(e) => setText(e.target.value)} placeholder={PLACEHOLDER} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) start(); }} />
+          <div className="row"><button className="btn main">{t("Hızlı ses oluştur")}</button><span className="muted">Ctrl+Enter</span></div>
+        </form>
+        <a className="door game" href="#/oyun"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M2 8h34M2 20h22M2 32h40M58 8h20M58 20h46M58 32h28" /></svg><h2>{t("Oyun seslendirme projesi")}</h2><p>{t("Replik tablosundan oyuna hazır seslere.")}</p></a>
+        <a className="door book" href="#/kitap"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M2 4h116M2 14h108M2 24h114M2 34h60" /></svg><h2>{t("Sesli kitap ve dublaj")}</h2><p>{t("Uzun metni bölüm bölüm anlatın, altyazıyı zamanına oturtun.")}</p></a>
+        <a className="door cast" href="#/sesler"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M6 14v12M16 6v28M26 12v16" /><path d="M50 10v20M60 2v36M70 14v12" /><path d="M94 16v8M104 8v24M114 13v14" /></svg><h2>{t("Ses kütüphanesi")}</h2><p>{t("Kaydedin, tasarlayın, karakterlere verin.")}</p></a>
+      </div>
       <div className="split">
         <section>
-          <h2>Son projeler</h2>
-          {projects.error ? <Problem text={projects.error} retry={projects.reload} /> : !projects.view ? <Loading /> : projects.view.length ? projects.view.slice(0, 8).map((item) => <ProjectRow key={item.slug} item={item} />)
-            : <p className="muted" style={{ marginTop: 10 }}>Henüz proje yok. Sağdaki işlerden biriyle başlayın.</p>}
+          <h2>{t("Son projeler")}</h2>
+          {projects.error ? <Problem text={projects.error} retry={projects.reload} /> : !projects.view ? <Loading /> : projects.view.length ? projects.view.slice(0, 6).map((item) => <ProjectRow key={item.slug} item={item} />)
+            : <p className="muted" style={{ marginTop: 10 }}>Henüz proje yok. Yukarıdaki kartlardan biriyle başlayın.</p>}
         </section>
-        <aside className="stack">
-          <h2>Yeni iş</h2>
-          <a className="btn" href="#/oyun">Oyun repliklerini içe aktar</a>
-          <a className="btn" href="#/kitap">Kitap veya metin aç</a>
-          <a className="btn" href="#/kitap/yeni-dublaj">Altyazıdan dublaj hazırla</a>
-          <h2 style={{ marginTop: 14 }}>Ses motoru</h2>
-          <p>{main?.label}: <span className={main?.runnable ? "good" : "warn"}>{main?.status_label}</span></p>
-          {!main?.runnable && <p className="muted">Model olmadan da çalışabilirsiniz: Deneme sesi (TEST) akışı baştan sona gösterir, gerçek konuşma üretmez.</p>}
-          <a href="#/modeller">Modelleri yönet</a>
-        </aside>
+        <section>
+          <h2>{t("Son işler")}</h2>
+          {recent.map((x: Dict) => <div key={x.id} className="done-job"><span className={x.state === "failed" ? "bad" : x.state === "running" ? "warn" : x.state === "done" ? "good" : "muted"}>{x.state === "failed" ? "Olmadı" : x.state === "running" ? "Sürüyor" : x.state === "done" ? "Bitti" : "Durdu"}</span><span>{x.label}{x.error && <span className="bad">: {x.error}</span>}</span></div>)}
+          {!recent.length && <p className="muted" style={{ marginTop: 10 }}>Bu oturumda iş çalışmadı.</p>}
+        </section>
       </div>
     </>
   );
 }
 
+/** Text, language, voice, model, produce, listen, keep: one column in that order. */
 export function Quick() {
   const { state, settings } = useApp(), voices = useView("voices"), history = useView<Dict[]>("quick"), { busy, run } = useAction();
   const [text, setText] = useState(() => sessionStorage.getItem("voxforge-text") ?? "");
   const [engine, setEngine] = useState(state.engines.find((e: Dict) => e.id === state.default_engine)?.runnable ? state.default_engine : "mock");
   const [voice, setVoice] = useState(""), [language, setLanguage] = useState("tr"), [preset, setPreset] = useState("normal"), [open, setOpen] = useState("");
   const [pro, setPro] = useState({ seed: "", cfg: 2, steps: 10, style: "", sentence_pause: 0.45, paragraph_pause: 0.85 }), [own, setOwn] = useState(false);
-  const spec = state.engines.find((item: Dict) => item.id === engine);
-  const ready = text.trim() && (voice || !spec?.needs_reference);
+  const spec = state.engines.find((item: Dict) => item.id === engine), main = state.engines.find((e: Dict) => e.id === state.default_engine), library = voices.view?.voices ?? [];
+  const missing = !text.trim() ? "Önce metni yazın." : !voice && spec?.needs_reference ? (library.length ? "Bir ses seçin." : "Kütüphanede ses yok; önce bir ses ekleyin.") : "";
   const produce = () => run(async () => {
     sessionStorage.setItem("voxforge-text", text);
     const { seed, ...controls } = pro;
-    const record = await task(await api("quick", { text, engine, language, voice, preset: spec.presets && !own ? preset : null, controls: spec.presets && own ? controls : null, seed: settings.pro ? seed : "" }));
+    const record = await task(await api("quick", { text, engine, language, voice, preset: spec.presets && !own ? preset : null, controls: spec.presets && own ? controls : null, seed }));
     await history.reload();
     setOpen(record.id);
+    if (record.audio) player.toggle({ ticket: record.audio, text, who: record.mock ? "TEST" : record.label });
   }, "Ses hazır");
   return (
     <>
-      <Head title="Hızlı ses" text="Tek metni dinlemek ve ayar denemek için. Uzun işler için kitap veya oyun projesi açın." />
-      <div className="split">
-        <section className="stack">
-          <Field label="Söylenecek metin"><textarea className="spoken" style={{ minHeight: 150, fontSize: "1.15rem" }} value={text} lang={language} onChange={(e) => setText(e.target.value)} /></Field>
-          <div className="row"><button className="btn main" type="button" disabled={!ready || busy} onClick={produce}>{busy ? "Üretiliyor…" : "Seslendir"}</button><span className="muted">{text.length.toLocaleString("tr")} karakter{!voice && spec?.needs_reference ? ". Önce bir ses seçin." : ""}</span></div>
-          <h2 style={{ marginTop: 12 }}>Üretilenler</h2>
-          {history.error && <Problem text={history.error} retry={history.reload} />}
-          <div>{history.view?.map((item) => (
-            <Strip key={item.id} ticket={item.audio} text={item.text} who={item.mock ? "TEST" : item.label} color={item.mock ? "var(--ember)" : "var(--v0)"} marks={item.quality?.marks} open={open === item.id} lang={item.language}
-              info={<><span>{clock(item.timing?.audio_seconds)}</span>{item.profile && <span>{item.profile}</span>}</>}
-              side={<><Quality report={item.quality} /><button type="button" className="btn quiet" aria-expanded={open === item.id} onClick={() => setOpen(open === item.id ? "" : item.id)}>Ayrıntı</button></>}>
-              <div className="stack">
-                <Quality report={item.quality} full />
-                <div className="row">
-                  {!item.mock && <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { await task(await api(`quick/${item.id}/check`, {})); await history.reload(); }, "Denetim bitti")}>Sesi denetle</button>}
-                  <button type="button" className="btn" onClick={() => { setText(item.text); setLanguage(item.language ?? "tr"); scrollTo(0, 0); }}>Metni yeniden kullan</button>
-                </div>
-                {settings.pro && <dl className="facts"><dt>Tohum</dt><dd>{item.seed ?? "motor seçti"}</dd><dt>Üretim</dt><dd>{clock(item.timing?.generation_seconds)}{item.timing?.rtf ? `, RTF ${Number(item.timing.rtf).toFixed(2)}` : ""}</dd><dt>Cihaz</dt><dd>{item.device}</dd></dl>}
-              </div>
-            </Strip>
-          ))}</div>
-          {history.view?.length === 0 && <p className="muted">İlk üretiminiz burada görünecek.</p>}
-        </section>
-        <aside className="panel stack">
-          <EngineSelect value={engine} onChange={(next) => { setEngine(next); const langs = state.engines.find((e: Dict) => e.id === next)?.languages ?? []; if (!langs.includes(language)) setLanguage(langs[0] ?? "tr"); }} />
-          {engine === "mock" ? <p className="warn">Bu bir test sesidir. Konuşma değil, bip üretir.</p> : <VoiceSelect value={voice} onChange={setVoice} voices={voices.view?.voices ?? []} />}
+      <Head title="Hızlı ses" text="Bir metni hemen dinlemek için. Uzun işlerde oyun veya kitap projesi açın." />
+      {!main?.runnable && <p className="note row" style={{ marginBottom: 16 }}><span className="grow">{main?.label} hazır değil: {main?.status_label}.</span><a className="btn" href="#/modeller">{t("Modelleri yönet")}</a></p>}
+      <section className="stack quick">
+        <Field label="Söylenecek metin"><textarea className="spoken big" value={text} lang={language} placeholder={PLACEHOLDER} onChange={(e) => setText(e.target.value)} /></Field>
+        <div className="row end">
           <LanguageSelect value={language} onChange={setLanguage} engine={engine} />
+          {engine === "mock" ? <Field label="Ses"><input disabled value="Bip (deneme)" /></Field> : <VoiceSelect value={voice} onChange={setVoice} voices={library} />}
+          <EngineSelect label="Model" value={engine} onChange={(next) => { setEngine(next); const langs = state.engines.find((e: Dict) => e.id === next)?.languages ?? []; if (!langs.includes(language)) setLanguage(langs[0] ?? "tr"); }} />
           {spec?.presets && !own && <Select label="Anlatım" value={preset} onChange={setPreset} options={state.presets.map((p: Dict) => [p.key, p.name])} />}
-          {settings.pro && (
-            <details open={own}>
-              <summary onClick={(e) => { if (!spec?.presets) e.preventDefault(); }}>Uzman ayarları</summary>
-              <div className="stack">
-                <Field label="Tohum" hint="Boş bırakırsanız varsayılan kullanılır"><input inputMode="numeric" value={pro.seed} onChange={(e) => setPro({ ...pro, seed: e.target.value.replace(/\D/g, "") })} /></Field>
-                <label className="check"><input type="checkbox" checked={own} disabled={!spec?.presets} onChange={(e) => setOwn(e.target.checked)} />VoxCPM2 değerlerini elle ver</label>
-                {own && spec?.presets && <>
-                  <div className="row"><Field label="CFG"><input type="number" min={1} max={3} step={0.1} value={pro.cfg} onChange={(e) => setPro({ ...pro, cfg: Number(e.target.value) })} /></Field><Field label="Adım"><input type="number" min={4} max={30} value={pro.steps} onChange={(e) => setPro({ ...pro, steps: Number(e.target.value) })} /></Field></div>
-                  <div className="row"><Field label="Cümle arası (sn)"><input type="number" min={0} max={3} step={0.05} value={pro.sentence_pause} onChange={(e) => setPro({ ...pro, sentence_pause: Number(e.target.value) })} /></Field><Field label="Paragraf arası (sn)"><input type="number" min={0} max={5} step={0.05} value={pro.paragraph_pause} onChange={(e) => setPro({ ...pro, paragraph_pause: Number(e.target.value) })} /></Field></div>
-                  <Field label="Stil yönergesi" hint="Deneysel. Ses kimliğini bozabilir."><input value={pro.style} onChange={(e) => setPro({ ...pro, style: e.target.value })} /></Field>
-                </>}
-              </div>
-            </details>
-          )}
-        </aside>
-      </div>
+        </div>
+        <div className="row"><button className="btn main" type="button" disabled={Boolean(missing) || busy} onClick={produce}>{t(busy ? "Üretiliyor…" : "Seslendir")}</button>
+          <span className={missing ? "warn" : "muted"}>{missing || `${text.length.toLocaleString("tr")} karakter`}{missing.startsWith("Kütüphanede") && <> <a href="#/sesler">Ses kütüphanesi</a></>}</span></div>
+        {engine === "mock" && <p className="warn">Test sesi seçili: konuşma değil, bip üretir.</p>}
+        <details>
+          <summary>{t("Gelişmiş")}</summary>
+          <div className="stack">
+            <div className="row"><Field label="Tohum" hint="Aynı tohum aynı sonucu verir. Boşsa varsayılan."><input inputMode="numeric" value={pro.seed} onChange={(e) => setPro({ ...pro, seed: e.target.value.replace(/\D/g, "") })} /></Field></div>
+            {spec?.presets && <Check label="Motor değerlerini elle ver" checked={own} onChange={setOwn} />}
+            {own && spec?.presets && <>
+              <div className="row"><Field label="Metne bağlılık (CFG)"><input type="number" min={1} max={3} step={0.1} value={pro.cfg} onChange={(e) => setPro({ ...pro, cfg: Number(e.target.value) })} /></Field><Field label="Adım sayısı"><input type="number" min={4} max={30} value={pro.steps} onChange={(e) => setPro({ ...pro, steps: Number(e.target.value) })} /></Field>
+                <Field label="Cümle arası (sn)"><input type="number" min={0} max={3} step={0.05} value={pro.sentence_pause} onChange={(e) => setPro({ ...pro, sentence_pause: Number(e.target.value) })} /></Field><Field label="Paragraf arası (sn)"><input type="number" min={0} max={5} step={0.05} value={pro.paragraph_pause} onChange={(e) => setPro({ ...pro, paragraph_pause: Number(e.target.value) })} /></Field></div>
+              <Field label="Stil yönergesi" hint="Deneysel. Ses kimliğini bozabilir."><input value={pro.style} onChange={(e) => setPro({ ...pro, style: e.target.value })} /></Field>
+            </>}
+          </div>
+        </details>
+      </section>
+      <h2 style={{ margin: "28px 0 10px" }}>{t("Üretilenler")}</h2>
+      {history.error && <Problem text={history.error} retry={history.reload} />}
+      <div>{history.view?.map((item) => (
+        <Strip key={item.id} ticket={item.audio} text={item.text} who={item.mock ? "TEST" : item.label} color={item.mock ? "var(--ember)" : "var(--v0)"} marks={item.quality?.marks} open={open === item.id} lang={item.language}
+          info={<><span>{clock(item.timing?.audio_seconds)}</span>{item.profile && <span>{item.profile}</span>}</>}
+          side={<><Quality report={item.quality} /><button type="button" className="btn quiet" aria-expanded={open === item.id} onClick={() => setOpen(open === item.id ? "" : item.id)}>{t("Ayrıntı")}</button></>}>
+          <div className="stack">
+            <Quality report={item.quality} full />
+            <div className="row">
+              <Finished name="Ses" ticket={item.audio} />
+              {!item.mock && <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { await task(await api(`quick/${item.id}/check`, {})); await history.reload(); }, "Denetim bitti")}>{t("Sesi denetle")}</button>}
+              <button type="button" className="btn" onClick={() => { setText(item.text); setLanguage(item.language ?? "tr"); document.getElementById("icerik")?.scrollTo(0, 0); }}>{t("Metni yeniden kullan")}</button>
+            </div>
+            {settings.pro && <dl className="facts"><dt>Tohum</dt><dd>{item.seed ?? "motor seçti"}</dd><dt>Üretim</dt><dd>{clock(item.timing?.generation_seconds)}{item.timing?.rtf ? `, RTF ${Number(item.timing.rtf).toFixed(2)}` : ""}</dd><dt>Cihaz</dt><dd>{item.device}</dd></dl>}
+          </div>
+        </Strip>
+      ))}</div>
+      {history.view?.length === 0 && <p className="muted">İlk üretiminiz burada görünecek.</p>}
     </>
   );
 }

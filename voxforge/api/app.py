@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from voxforge.api.core import Core, Tasks, Tickets
 from voxforge.api.studio_routes import add_routes
+from voxforge.audio.mastering import MASTERS
 from voxforge.director import schema
 from voxforge.director.llm import OllamaModel, installed_models
 from voxforge.director.service import controls
@@ -200,6 +201,7 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
         return {
             "version": VERSION, "languages": LANGUAGES, "engines": engines(), "default_engine": "voxcpm2",
             "worker": core.manager.status(), "tasks": tasks.running(), "queues": queues(), "disk_free": disk.free, "settings": core.settings(),
+            "masters": [{"key": key, "label": item["label"], "note": item["note"]} for key, item in MASTERS.items()],
             "presets": [{"key": key, "name": preset.name} for key, preset in core.playground.presets.all().items()],
             "permissions": {"media": MEDIA_PERMISSIONS, "voice": PERMISSIONS}, "styles": STYLES,
             "director": {"kinds": schema.KINDS, "emotions": schema.EMOTIONS, "deliveries": schema.DELIVERIES, "tempos": schema.TEMPOS, "narrator": schema.NARRATOR},
@@ -327,7 +329,7 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
         return {
             **{key: value for key, value in snapshot.items() if key != "segments"}, "slug": slug, "name": project.name, "kind": project.kind, "engine": settings.engine_id, "language": settings.language,
             "segments": [segment_view(item) for item in snapshot["segments"]], "voices": [voice_view(item) for item in studio.voices(slug)],
-            "chapters": [{"id": key, "title": title} for key, title in studio.chapters(slug)], "lexicon": studio.lexicon_text(slug),
+            "chapters": [{"id": key, "title": title} for key, title in studio.chapters(slug)],
         }
 
     @app.post("/api/projects/{slug}/run")
@@ -397,10 +399,6 @@ def create_app(core: Core, token: str, *, port: int | None = None, static: Path 
         if is_design_key(key):
             return {"key": studio.add_designed_voice(slug, name, key.split(":", 1)[1], preset)}
         return {"key": studio.add_voice(slug, name, reference_of(key), preset)}
-
-    @app.put("/api/projects/{slug}/lexicon")
-    def lexicon(slug: str, body: dict = J) -> dict:
-        return {"changed": studio.update_lexicon(slug, str(body.get("text") or ""))}
 
     # ---- game voice ------------------------------------------------------------------------------
     @app.post("/api/game")

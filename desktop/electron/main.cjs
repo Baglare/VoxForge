@@ -10,7 +10,7 @@ const PACKAGED = fs.existsSync(path.join(process.resourcesPath, "core", "voxforg
 const CORE = PACKAGED ? path.join(process.resourcesPath, "core") : path.resolve(__dirname, "..", "..");
 const HOME = PACKAGED ? path.dirname(process.execPath) : null;
 const token = randomBytes(32).toString("hex");
-let origin = null, service = null, window = null, closing = false;
+let origin = null, service = null, window = null, closing = false, microphoneUntil = 0;
 
 function settings() {
   if (!HOME) return {};
@@ -73,8 +73,10 @@ const ours = (url) => Boolean(origin) && url.startsWith(`${origin}/`);
 
 function lockDown() {
   const web = session.defaultSession;
-  web.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
-  web.setPermissionCheckHandler(() => false);
+  // Her izin kapalı. Tek istisna: kayıt düğmesi basılıyken yalnız kendi sayfamıza, yalnız ses.
+  const microphone = (permission, url, types) => permission === "media" && Date.now() < microphoneUntil && ours(url ?? "") && types.length > 0 && types.every((type) => type === "audio");
+  web.setPermissionRequestHandler((contents, permission, answer, details) => answer(microphone(permission, details?.requestingUrl ?? contents.getURL(), details?.mediaTypes ?? [])));
+  web.setPermissionCheckHandler((_contents, permission, from, details) => microphone(permission, details?.requestingUrl ?? `${from}/`, [details?.mediaType].filter(Boolean)));
   web.webRequest.onBeforeRequest((details, answer) => answer({ cancel: !(ours(details.url) || details.url.startsWith("file:///") || details.url.startsWith("devtools:") || details.url.startsWith("data:")) }));
   web.webRequest.onBeforeSendHeaders((details, answer) => answer({ requestHeaders: ours(details.url) ? { ...details.requestHeaders, "X-VoxForge-Token": token } : details.requestHeaders }));
   app.on("web-contents-created", (_event, contents) => {
@@ -91,8 +93,9 @@ function handle(name, work) {
   });
 }
 
-handle("voxforge:choose-folder", async () => {
-  const result = await dialog.showOpenDialog(window, { title: "Model klasörünü seçin", properties: ["openDirectory"] });
+handle("voxforge:microphone", (on) => { microphoneUntil = on === true ? Date.now() + 15_000 : 0; }); // izin penceresi 15 sn; açılan kayıt düğmeyle biter
+handle("voxforge:choose-folder", async (title) => {
+  const result = await dialog.showOpenDialog(window, { title: String(title || "Klasör seçin").slice(0, 80), properties: ["openDirectory"] });
   return result.canceled ? null : result.filePaths[0];
 });
 handle("voxforge:reveal", async (ticket) => {

@@ -36,12 +36,12 @@ WAITING_MODEL, INVALID, WAITING_RUNTIME = "WAITING_MODEL", "INVALID", "WAITING_R
 READY_FOR_MODEL_TEST, REAL_MODEL_PASS, BLOCKED = "READY_FOR_MODEL_TEST", "REAL_MODEL_PASS", "BLOCKED"
 RUNNABLE = (READY_FOR_MODEL_TEST, REAL_MODEL_PASS)
 STATUS_LABELS = {
-    WAITING_MODEL: "Model dosyası bekleniyor",
-    INVALID: "Dosya veya kayıt hatalı",
-    WAITING_RUNTIME: "Çalışma ortamı bekleniyor",
-    READY_FOR_MODEL_TEST: "Gerçek model denemesine hazır",
-    REAL_MODEL_PASS: "Gerçek modelle çalıştı",
-    BLOCKED: "Yalnız araştırma",
+    WAITING_MODEL: "Eksik model",
+    INVALID: "Dosya hatalı",
+    WAITING_RUNTIME: "Eksik çalışma ortamı",
+    READY_FOR_MODEL_TEST: "Kurulu, doğrulanmadı",
+    REAL_MODEL_PASS: "Kurulu, çalıştı",
+    BLOCKED: "Deneysel, kapalı",
 }
 LOADERS = ("voxcpm2", "voxcpm2-gguf", "moss-nano-onnx", "moss-nano", "freya-small", "xtts", "chatterbox-v3")
 CAPABILITIES = ("clone", "clone_required", "ultimate_clone", "voice_design", "style_control", "word_timestamps", "streaming")

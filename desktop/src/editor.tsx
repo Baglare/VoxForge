@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { api, clock, form, type Dict } from "./api";
 import { ExportPanel } from "./books";
 import { ProjectPicker } from "./director";
-import { FileButton, Head, Loading, pairs, player, Problem, Select, Slider, Tabs, useAction, useApp, usePlayer, useView, Wave } from "./ui";
+import { Check, FileButton, Head, Loading, pairs, player, Problem, Select, Slider, Tabs, useAction, useApp, usePlayer, useView, Wave } from "./ui";
 
 export function EditorPage({ path }: { path: string[] }) {
   return path[0] ? <Editor slug={path[0]} /> : <ProjectPicker page="editor" title="Editör" text="Seviye, geçiş, kesim ve kanal ayarı. Ham kayıtlar hiç değişmez, her adım geri alınır." />;
@@ -61,8 +61,8 @@ function Editor({ slug }: { slug: string }) {
         <button type="button" className="btn" disabled={busy || !view.history.redo} title={`${view.history.redo ?? ""} (Ctrl+Y)`} onClick={() => act({ action: "redo" })}>Yinele</button>
         <button type="button" className="btn main" disabled={busy || !view.length_ms} onClick={() => listen(head >= view.length_ms ? 0 : head)}>{busy ? "Hazırlanıyor…" : "İmleçten dinle"}</button>
       </Head>
-      <Tabs value={tab} onChange={setTab} items={[["cizelge", "Zaman çizelgesi"], ["ortam", "Ortam sesi"], ["aktar", "Dışa aktar"]]} />
-      {tab === "aktar" ? <ExportPanel slug={slug} chapters={project.view.chapters} /> : tab === "ortam" ? (
+      <Tabs value={tab} onChange={setTab} items={[["cizelge", "Zaman çizelgesi"], ["son", "Ses sonu işlemi"], ["ortam", "Ortam sesi"], ["aktar", "Dışa aktar"]]} />
+      {tab === "aktar" ? <ExportPanel slug={slug} chapters={project.view.chapters} /> : tab === "son" ? <Mastering view={view} busy={busy} edit={edit} slug={slug} head={head} chapter={chapter} /> : tab === "ortam" ? (
         <section className="stack" style={{ maxWidth: 820 }}>
           <p className="muted">Kendi yağmur, kalabalık veya sahne sesinizi ekleyin; video verirseniz yalnız sesi kopyalanır. VoxForge müzik veya efekt üretmez, internetten de getirmez.</p>
           <div className="row end"><Select label="Kullanım hakkı" value={permission} onChange={setPermission} options={pairs(state.permissions.media)} /><FileButton main label="Ses veya video seç" accept=".wav,.mp3,.flac,.m4a,.ogg,.mp4,.mkv,.mov,.webm" disabled={busy} onFile={(sound) => run(async () => { await api(`editor/${slug}/media`, form({ permission, sound })); await reload(); }, "Ses projeye kopyalandı")} /></div>
@@ -109,6 +109,23 @@ function Editor({ slug }: { slug: string }) {
   );
 }
 
+/** One finishing chain for the whole export, heard against the same window without it. */
+function Mastering({ view, busy, edit, slug, head, chapter }: { view: Dict; busy: boolean; edit(changes: Dict, label: string): Promise<unknown>; slug: string; head: number; chapter: string }) {
+  const { run, busy: working } = useAction(), chosen = view.master?.master ?? "", [heard, setHeard] = useState<Record<string, Dict>>({}), start = Math.min(head, Math.max(0, view.length_ms - 1000)), end = Math.min(view.length_ms, start + 20_000);
+  const set = (master: string, denoise: boolean) => { setHeard({}); return edit({ "master:all": master ? { master, denoise } : null }, "Ses sonu işlemi"); };
+  const listen = (variant: string) => run(async () => { const made = await api(`editor/${slug}`, { action: "preview", start_ms: Math.floor(start), end_ms: Math.ceil(end), chapter: chapter ? Number(chapter) : null, variant }); setHeard((old) => ({ ...old, [variant]: made })); player.toggle({ ticket: made.audio, text: variant === "proposed" ? "İşlenmiş" : "İşlemsiz", who: "Karşılaştırma" }); });
+  return (
+    <section className="stack" style={{ maxWidth: 820 }}>
+      <p className="muted">Seçiminiz bütün dışa aktarıma uygulanır: {view.clips.filter((c: Dict) => !c.media).length} satır. Ham kayıtlar değişmez, Geri al ile kalkar.</p>
+      <Select label="İşlem" value={chosen} disabled={busy} onChange={(master) => void set(master, false)} options={[["", "Yok, temiz ses"], ...view.masters.map((m: Dict) => [m.key, m.label] as [string, string])]} hint={view.masters.find((m: Dict) => m.key === chosen)?.note} />
+      {chosen && <Check label="Sabit gürültüyü azalt" checked={view.master.denoise} disabled={busy} onChange={(on) => void set(chosen, on)} />}
+      {chosen && <><h3>Aynı 20 saniyeyi iki hâliyle dinleyin</h3><div className="row"><button type="button" className="btn" disabled={working} onClick={() => listen("current")}>İşlemsiz dinle</button><button type="button" className="btn main" disabled={working} onClick={() => listen("proposed")}>{working ? "Hazırlanıyor…" : "İşlenmiş dinle"}</button><span className="muted">{clock(start / 1000)} noktasından; imleci çizelgede taşıyabilirsiniz.</span></div></>}
+      {Object.keys(heard).length > 0 && <dl className="facts">{Object.entries(heard).map(([key, m]) => <div key={key} style={{ display: "contents" }}><dt>{key === "proposed" ? "İşlenmiş" : "İşlemsiz"}</dt><dd>{m.lufs ?? "ölçülemedi"} LUFS, tepe {m.true_peak_dbtp ?? "ölçülemedi"} dBTP</dd></div>)}</dl>}
+      <p className="muted">Yüksek duyulan ses daha iyi sanılabilir. Karar verirken düzey farkını hesaba katın.</p>
+    </section>
+  );
+}
+
 function Small({ label, value, min, max, step, unit, onCommit }: { label: string; value: number; min: number; max: number; step: number; unit: string; onCommit(value: number): void }) {
   const [shown, setShown] = useState(value);
   useEffect(() => setShown(value), [value]);
@@ -128,7 +145,7 @@ function Inspector({ slug, clip, segment, busy, edit, listen }: { slug: string; 
   const mix = (part: Dict, label: string) => edit({ [`mix:${clip.segment_id}`]: { gain_db: segment?.gain_db ?? 0, pause_s: segment?.pause_s ?? null, ...part } }, label);
   return (
     <section className="panel stack">
-      <div className="row"><p className="grow" style={{ fontFamily: "var(--spoken)", fontSize: "1.2rem" }}>{clip.text}</p><button type="button" className="btn" disabled={busy} onClick={listen}>Dinle</button></div>
+      <div className="row"><p className="grow" style={{ fontFamily: "var(--spoken)", fontSize: "1.2rem" }}>{clip.text}</p><span className="muted">Kullanılan kayıt: {segment?.selected_take ? `alternatif ${segment.selected_take}` : "ilk üretim"}. Ayarlar yalnız bu satırı etkiler.</span><button type="button" className="btn" disabled={busy} onClick={listen}>Dinle</button></div>
       <div className="row">
         <Slider label="Seviye" value={segment?.gain_db ?? 0} min={-24} max={12} step={0.5} unit=" dB" onCommit={(gain_db) => mix({ gain_db }, "Satır seviyesi")} />
         <Slider label="Sağ ve sol" value={current.pan ?? 0} min={-1} max={1} step={0.05} onCommit={(pan) => set({ pan }, "Yön")} />
