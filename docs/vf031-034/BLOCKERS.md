@@ -23,8 +23,8 @@ Tarih: 2026-12-25. Hiçbiri bu turdaki modelsiz işi durdurmadı.
 | İnsan dinlemesi: ses seçimi, karakter ayarı, mastering, sahne | NOT_RUN |
 | Yeni ekranlardan gerçek VoxCPM2 ile uzun üretim | NOT_RUN; kısa deneme sonucu raporda |
 | Gerçek mikrofonla kayıt | NOT_RUN; sahte ses aygıtıyla denendi |
-| Pencerede: Unity ve Unreal dosyası alma, dublaj akışı, eski proje yükseltme sayfası, çeviri önerisi | Pencerede NOT_RUN; servis testleri var |
-| Klasör seçme penceresiyle yayımlama | Pencerede NOT_RUN (Windows'un kendi penceresi otomatik sürülmedi); servis testi var |
+| Pencerede: dublaj akışı, eski proje yükseltme sayfası, çeviri önerisi, karakter ayarı ve okunuş odası, şüpheli satıra alternatif önerisi | Pencerede NOT_RUN; servis testleri var |
+| Klasörü Windows'un seçme penceresinden seçmek | NOT_RUN (o pencere otomatik sürülmedi). Seçilmiş klasöre yazma pencerede çalıştı |
 | Unity veya Unreal içinde dosyaları açma | NOT_RUN; oyun depolarına dokunulmadı |
 | Ekran okuyucu ve yalnız klavyeyle tam gezinti | NOT_RUN |
 

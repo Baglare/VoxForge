@@ -33,6 +33,22 @@ XTTS-v2 ve Chatterbox V3 karşılaştırma için korunur. Her aşama ayrı PR'd�
 | VF-029 Editör, kitap, dublaj | OFFLINE_PASS (gerçek FFmpeg) | Dublajda gerçek ASR NOT_RUN | NOT_RUN |
 | VF-030 Masaüstü | OFFLINE_PASS (pencere ve taşınabilir paket) | NOT_RUN | NOT_RUN |
 
+### Üretim altyapısı ve ses kalitesi (VF-031 … VF-034)
+
+Aynı dalın üzerinde, yerel. Rapor: [VF031-034-REPORT.md](vf031-034/VF031-034-REPORT.md).
+
+| Paket | Modelsiz | Gerçek model | İnsan dinleme |
+|---|---|---|---|
+| VF-031 Önceki işin kabulü | PASS | Kısa VoxCPM2 akışı PASS | NOT_RUN |
+| VF-032 A Komut satırı | PASS | NOT_RUN | gerekmez |
+| VF-032 A MCP | Sözleşme testleri PASS, sunucu WAITING_RUNTIME (`mcp` paketi yok) | NOT_RUN | gerekmez |
+| VF-032 B Çeviri tablosu, Unity/Unreal biçimleri | PASS | Oyun motorunda açma NOT_RUN | gerekmez |
+| VF-032 C Ses sürümleri | PASS | NOT_RUN | NOT_RUN |
+| VF-032 D Kayıt stüdyosu, ses seçimi | PASS (sahte mikrofon) | Gerçek mikrofon NOT_RUN | NOT_RUN |
+| VF-032 E Ağız zamanlaması / konuşmayı çevirme | Tahmini zamanlama ve sözleşme PASS | WAITING_MODEL | NOT_RUN |
+| VF-033 Referans inceleme, kayıt önerisi, bölme, tutarlılık, telaffuz, mastering, harita | PASS | NOT_RUN | NOT_RUN |
+| VF-034 Sade masaüstü akışı | PASS (yalıtılmış pencere, temiz klasörden paket) | Hızlı seste iki cümle PASS | NOT_RUN |
+
 Kurulum dosyası (MSI/EXE) WAITING_RUNTIME. v1.0 etiketi, gerçek GPU ve dinleme kabulünden sonra kullanıcı kararıdır.
 
 ## 2. Tamamlanan bileşenler

@@ -21,20 +21,22 @@ Reference-based üretim ve fine-tuning aynı şey değildir. Voice profile siste
 .\run_desktop.ps1
 ```
 
-Masaüstü penceresini açar, hiçbir şey indirmez. Modeli olmayan bilgisayarda "Deneme sesi (TEST)" ile bütün ekranlar denenebilir. Kullanım, model ekleme ve taşınabilir sürüm: [docs/DESKTOP.md](docs/DESKTOP.md).
+Masaüstü penceresini açar, hiçbir şey indirmez. Modeli olmayan bilgisayarda "Deneme sesi (TEST)" ile bütün ekranlar denenebilir. İlk kez açanlar için kısa anlatım: [docs/QUICKSTART.md](docs/QUICKSTART.md). Pencerenin ayrıntıları ve taşınabilir sürüm: [docs/DESKTOP.md](docs/DESKTOP.md).
 
 | Konu | Belge |
 |---|---|
-| Oyun replikleri, efektler, motora aktarım | [GAME_VOICE_STUDIO.md](docs/GAME_VOICE_STUDIO.md) |
+| Oyun replikleri, çeviri tablosu, ses sürümleri, efektler | [GAME_VOICE_STUDIO.md](docs/GAME_VOICE_STUDIO.md) |
+| Komut satırı ve MCP ile otomasyon | [OTOMASYON.md](docs/OTOMASYON.md) |
 | Konuşan, duygu ve duraklama önerileri | [AI_DIRECTOR.md](docs/AI_DIRECTOR.md) |
 | Zaman çizelgesi, kitap aktarımı, dublaj | [EDITOR_BOOK_DUBBING.md](docs/EDITOR_BOOK_DUBBING.md) |
 | Kalite denetimi | [QUALITY_DIRECTOR.md](docs/QUALITY_DIRECTOR.md) |
 | Modelleri elle kurma ve denetleme | [MODEL_MANAGER.md](docs/MODEL_MANAGER.md) |
-| Son geliştirme turunun raporu ve sabah listesi | [NIGHT-REPORT.md](docs/vf025-030/NIGHT-REPORT.md) |
+| Son geliştirme turunun raporu | [VF031-034-REPORT.md](docs/vf031-034/VF031-034-REPORT.md) |
+| Model indirme planı, yarınki deneme planı, engeller | [MODEL-DOWNLOAD-PLAN.md](docs/vf031-034/MODEL-DOWNLOAD-PLAN.md), [TOMORROW-BENCHMARK-PLAN.md](docs/vf031-034/TOMORROW-BENCHMARK-PLAN.md), [BLOCKERS.md](docs/vf031-034/BLOCKERS.md) |
 
 ## 3. Mevcut durum
 
-Masaüstü sürüm adayı (1.0.0-rc.1) modelsiz testlerden geçti. Yeni ekranlardan gerçek GPU ile üretim ve dinleme kabulü henüz yapılmadı; güncel durum [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) dosyasındadır.
+Masaüstü sürüm adayı (1.0.0-rc.2) modelsiz testlerden ve kurulu VoxCPM2 ile iki kısa cümlelik denemeden geçti. Uzun gerçek üretim, yeni modeller ve dinleme kabulü henüz yapılmadı; güncel durum [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) dosyasındadır.
 
 Önceki XTTS deney aracı local olarak çalışmaya devam eder:
 
