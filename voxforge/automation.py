@@ -27,7 +27,7 @@ from voxforge.studio.builds import checked_options
 from voxforge.studio.service import StudioError, UpgradeNeeded
 
 READ = ("projects", "project", "models", "voices", "lines", "jobs", "quality", "takes", "localization", "builds", "check_table", "plan", "build_plan")
-WRITE = ("create_project", "import_table", "generate", "pause", "resume", "cancel", "choose_take", "build")
+WRITE = ("create_project", "import_table", "voice_lines", "generate", "pause", "resume", "cancel", "choose_take", "build")
 USER_ONLY = ("publish",)  # seçilen klasöre yazar; yalnız komut satırı ve masaüstü
 MODES = {"off": "Kapalı", "read": "Yalnız sorgu", "write": "Sorgu ve onaylı işlem"}
 MAX_LIMIT = 200
@@ -167,7 +167,7 @@ class Automation:
 
     # ---- read ------------------------------------------------------------------------------------------
     def projects(self) -> dict[str, Any]:
-        """Projects with kind, engine, language and line counts."""
+        """Projeler: tür, motor, dil ve satır sayıları."""
         allowed = set(self.access.read()["projects"]) if self.source == "mcp" else None
         found = []
         for name, slug in self.core.studio.list_projects():
@@ -185,7 +185,7 @@ class Automation:
         return {"projects": found}
 
     def project(self, project: str) -> dict[str, Any]:
-        """One project: engine, characters with their voices, counts and queue state."""
+        """Tek proje: motor, karakterler ve sesleri, sayılar, kuyruğun durumu."""
         opened, info = self.core.studio.open(project), self.core.studio.progress(project)
         view = {
             "project": project, "name": opened.name, "kind": opened.kind, "engine": opened.settings.engine_id, "model": opened.settings.model_id, "language": opened.settings.language, "lines": info["total"], "counts": info["counts"],
@@ -197,12 +197,12 @@ class Automation:
         return view
 
     def models(self) -> dict[str, Any]:
-        """Local models: status, languages and capabilities. Nothing is downloaded or loaded."""
+        """Yerel modeller: durum, dil ve yetenek. Hiçbir şey indirilmez veya yüklenmez."""
         keys = ("engine_variant", "label", "role", "status", "status_label", "runnable", "installed", "languages", "capabilities", "device", "problems")
         return {"models": [{key: item.get(key) for key in keys} for item in self.core.registry.list()], "test_voice": "mock"}
 
     def voices(self) -> dict[str, Any]:
-        """Saved voices and character cards, without audio or paths."""
+        """Kayıtlı sesler ve karakter kartları; ses veya dosya yolu verilmez."""
         return {
             "voices": [{key: item.get(key) for key in ("key", "kind", "name", "seconds", "quality")} for item in self.core.library.entries()],
             "characters": [{
@@ -212,20 +212,20 @@ class Automation:
         }
 
     def lines(self, project: str, language: str = "", character: str = "", state: str = "", search: str = "", limit: int = 100, offset: int = 0) -> dict[str, Any]:
-        """Game lines with state, verdict and approval. ``state``: done, failed, pending, changed, review, approved, no_voice."""
+        """Oyun satırları: durum, denetim sonucu, onay. ``state``: done, failed, pending, changed, review, approved, no_voice."""
         found = line_store.filter_lines(self._game(project), language=language, character=character, state=state, search=search)
         keys = ("segment_id", "line_id", "language", "variant", "character_id", "source_text", "spoken_text", "state", "error", "changed", "verdict", "approved", "needs_review", "duration_ms", "target_duration_ms", "voice_name", "selected_take")
         start = max(0, int(offset))
         return {"total": len(found), "offset": start, "lines": [{key: line[key] for key in keys} for line in found[start : start + self._limit(limit)]]}
 
     def jobs(self, project: str) -> dict[str, Any]:
-        """Queue of a project: counts, whether this process is working on it, and failures."""
+        """Projenin kuyruğu: sayılar, bu süreç çalışıyor mu, hatalar."""
         info = self.core.studio.progress(project)
         failed = [{"segment_id": item["id"], "error": (item["error"] or "")[:300]} for item in self.core.studio.segments(project) if item["state"] == "failed"][:50]
         return {"project": project, "running_here": info["running"], "counts": info["counts"], "failed": failed}
 
     def quality(self, project: str, limit: int = 100) -> dict[str, Any]:
-        """Automatic checks of finished lines. A clean verdict is not a listener's approval."""
+        """Biten satırların otomatik denetimi. Temiz sonuç, dinleyici onayı değildir."""
         from voxforge.studio.heatmap import board
 
         view = board(self.core.studio, project)
@@ -233,7 +233,7 @@ class Automation:
         return {"project": project, "counts": view["counts"], "note": view["note"], "attention": [{key: row[key] for key in ("id", "name", "character", "language", "state", "reasons", "confidence")} for row in rows[: self._limit(limit)]]}
 
     def takes(self, project: str, line: int) -> dict[str, Any]:
-        """Takes of one line (``segment_id``) with seed and verdict; ``selected`` is the active one."""
+        """Bir satırın kayıtları (``segment_id``): tohum ve denetim; ``selected`` kullanılan kayıttır."""
         view = self.core.studio.take_view(project, int(line))
         return {
             "segment_id": view["id"], "selected": view["selected_take"], "can_undo": view["can_undo"],
@@ -241,17 +241,17 @@ class Automation:
         }
 
     def localization(self, project: str) -> dict[str, Any]:
-        """State of every key per language, counted."""
+        """Çeviri anahtarlarının her dildeki durumu."""
         view = self.core.localization.board(project)
         return {key: view[key] for key in ("source_language", "languages", "counts", "without_entry", "same_voice_other_language")} | {"keys": len(view["entries"])}
 
     def builds(self, project: str) -> dict[str, Any]:
-        """Numbered builds and the one in the user's export folder."""
+        """Numaralı ses sürümleri ve kullanıcının klasöründe duran sürüm."""
         published = self.core.builds.published(project)
         return {"builds": self.core.builds.list(project), "published": {key: published.get(key) for key in ("number", "ok", "interrupted")}}
 
     def check_table(self, project: str, file: str, source_language: str = "", language: str = "", namespace: str = "") -> dict[str, Any]:
-        """Validate a line or localization table against the project. Writes nothing and returns the import token."""
+        """Replik veya çeviri tablosunu projeyle karşılaştır. Hiçbir şey yazmaz, içe alma anahtarını verir."""
         path = self._file(file)
         data = path.read_bytes()
         if source_language:
@@ -261,7 +261,7 @@ class Automation:
         return {"kind": "lines", **{key: plan[key] for key in ("token", "counts", "warnings", "absent", "characters")}, "errors": [{"row": row["row"], "errors": row["errors"]} for row in plan["rows"] if row["errors"]][:50]}
 
     def plan(self, project: str, language: str = "", character: str = "", limit: int = 0) -> dict[str, Any]:
-        """Dry run of a production batch: which lines need audio, what blocks them, estimated time."""
+        """Üretimin denemesi: hangi satırlar ses ister, engeller, tahmini süre."""
         lines = [line for line in line_store.filter_lines(self._game(project), language=language, character=character) if line["state"] not in ("done", "queued", "running")]
         chosen = lines[:limit] if limit else lines
         view = self.core.builds.plan(project, {"languages": [language]} if language else None)
@@ -275,7 +275,7 @@ class Automation:
         }
 
     def build_plan(self, project: str, master: str = "", denoise: bool = False, channels: int = 1, mapping: str = "none", languages: list[str] | None = None) -> dict[str, Any]:
-        """Dry run of the next voice build."""
+        """Sıradaki ses sürümünün denemesi."""
         options = checked_options({"master": master, "denoise": denoise, "channels": channels, "mapping": mapping, "languages": languages or []})
         view = self.core.builds.plan(project, options)
         rows = [row for row in view["rows"] if row["status"] != "same" or row["need"] != "none"]
@@ -295,7 +295,7 @@ class Automation:
             raise AutomationError("Plan belirteci yok veya proje plandan sonra değişti. Önce planı yeniden alın.")
 
     def create_project(self, name: str, engine: str, language: str = "tr", execute: bool = False) -> dict[str, Any]:
-        """New empty game project. The engine must be installed (or ``mock`` for the test voice)."""
+        """Yeni, boş oyun projesi. Motor kurulu olmalıdır (deneme sesi için ``mock``)."""
         name = " ".join((name or "").split())
         spec = self.core.studio._engine_spec(engine)
         self.core.studio._validate_language(spec, language)
@@ -311,7 +311,7 @@ class Automation:
         return {"executed": True, "project": slug}
 
     def import_table(self, project: str, file: str, token: str = "", source_language: str = "", language: str = "", namespace: str = "", execute: bool = False) -> dict[str, Any]:
-        """Import valid rows of a checked table. Rows missing from the file are kept."""
+        """Denetlenmiş tablonun geçerli satırlarını al. Dosyada olmayan satırlar kalır."""
         plan = self.check_table(project, file, source_language, language, namespace)
         if not execute:
             return self._dry(**plan)
@@ -321,8 +321,17 @@ class Automation:
             return {"executed": True, "counts": self.core.localization.apply(project, path.read_bytes(), path.name, token, source_language=source_language, language=language, namespace=namespace)}
         return {"executed": True, "counts": self.core.game.apply_import(project, path.read_bytes(), path.name, token)}
 
+    def voice_lines(self, project: str, token: str = "", languages: list[str] | None = None, execute: bool = False) -> dict[str, Any]:
+        """Alınmış çeviri tablosundan ses satırlarını ekle veya güncelle. Yalnız değişen satırlar yeniden ses ister."""
+        chosen = languages or self.core.localization.board(project)["languages"]
+        plan = self.core.localization.lines_plan(project, chosen)
+        if not execute:
+            return self._dry(languages=chosen, **{key: plan[key] for key in ("token", "counts", "skipped", "resynthesis")})
+        self._same(token, plan["token"])
+        return {"executed": True, "counts": self.core.localization.lines_apply(project, chosen, token)}
+
     def generate(self, project: str, token: str = "", language: str = "", character: str = "", limit: int = 0, queue_only: bool = False, execute: bool = False) -> dict[str, Any]:
-        """Queue the planned lines and start the one worker. ``queue_only`` leaves them for the desktop."""
+        """Planlanan satırları kuyruğa al ve tek motoru başlat. ``queue_only`` işi masaüstüne bırakır."""
         plan = self.plan(project, language, character, limit)
         if not execute:
             return self._dry(**{key: value for key, value in plan.items() if key != "segments"})
@@ -348,11 +357,11 @@ class Automation:
         lease.release()
 
     def pause(self, project: str, execute: bool = False) -> dict[str, Any]:
-        """Finish the current line and keep the rest queued."""
+        """Şu anki satırı bitir, kalanı kuyrukta beklet."""
         return {"executed": True, "waiting": self.core.studio.pause(project)} if execute else self._dry(counts=self.jobs(project)["counts"])
 
     def resume(self, project: str, execute: bool = False) -> dict[str, Any]:
-        """Continue the queue that is already waiting."""
+        """Bekleyen kuyruğu sürdür."""
         if not execute:
             return self._dry(counts=self.jobs(project)["counts"])
         if self.core.studio.open(project).settings.engine_id != "mock":
@@ -360,11 +369,11 @@ class Automation:
         return {"executed": True, "waiting": self.core.studio.resume(project)}
 
     def cancel(self, project: str, execute: bool = False) -> dict[str, Any]:
-        """Stop after the current line and drop the rest of the queue. Finished audio stays."""
+        """Şu anki satırdan sonra dur ve kuyruğu boşalt. Biten sesler kalır."""
         return {"executed": True, "cancelled": self.core.studio.stop(project)} if execute else self._dry(counts=self.jobs(project)["counts"])
 
     def choose_take(self, project: str, line: int, take: int = 0, undo: bool = False, execute: bool = False) -> dict[str, Any]:
-        """Make a take active (0 = the first one) or undo the last choice. No take is deleted."""
+        """Bir kaydı kullanılan yap (0 = ilk üretim) veya son seçimi geri al. Kayıt silinmez."""
         view = self.takes(project, line)
         if not execute:
             return self._dry(**view)
@@ -372,7 +381,7 @@ class Automation:
         return {"executed": True, **self.takes(project, line)}
 
     def build(self, project: str, token: str = "", kind: str = "final", label: str = "", master: str = "", denoise: bool = False, channels: int = 1, mapping: str = "none", languages: list[str] | None = None, execute: bool = False) -> dict[str, Any]:
-        """Create the next numbered build inside the project. It does not leave the project folder."""
+        """Proje içinde sıradaki numaralı ses sürümünü oluştur. Proje klasöründen çıkmaz."""
         plan = self.build_plan(project, master, denoise, channels, mapping, languages)
         if not execute:
             return self._dry(**{key: value for key, value in plan.items() if key != "rows"})
@@ -380,7 +389,7 @@ class Automation:
         return {"executed": True, **self.core.builds.create(project, plan["options"], kind=kind, label=label)}
 
     def publish(self, project: str, number: int, execute: bool = False) -> dict[str, Any]:
-        """Write a build into the export folder the user chose earlier (also the way back to an old one)."""
+        """Bir sürümü kullanıcının önceden seçtiği klasöre yaz (eski sürüme dönüş de budur)."""
         state, target = self.core.builds.published(project), self.core.builds.target(project)
         if target is None:
             raise AutomationError("Bu proje için dışa aktarma klasörü seçilmemiş.")
