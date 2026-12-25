@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +19,7 @@ sys.path[:0] = [str(REPO_ROOT / "tests"), str(REPO_ROOT / "scripts" / "playgroun
 from test_studio_takes import write_wav  # noqa: E402
 
 from voxforge.benchmark import local_models as bench  # noqa: E402
+from voxforge.studio.project import file_sha256  # noqa: E402
 from voxforge.models import ModelError, ModelRegistry, validate_manifest  # noqa: E402
 from voxforge.playground.adapter import WorkerEngineAdapter, worker_engine_spec  # noqa: E402
 from voxforge.playground.workers import EngineManager, WorkerError, worker_env  # noqa: E402
@@ -234,6 +236,19 @@ class BenchmarkTests(RegistryFixture):
         self.assertEqual([line["status"] for line in result["runs"][0]["lines"]], ["REAL", "FAILED", "NOT_RUN"])
         self.assertEqual((manager.calls, manager.unloaded, recorded.call_count), (2, 1, 1))
         self.assertIn("Gerçek ölçüm yok (NOT_RUN).", bench.promotion_gaps(result["runs"][1], None))
+
+    def test_identity_and_file_hash_are_kept_apart_from_text_accuracy(self) -> None:
+        variant = self.declare(languages=["tr", "en"])
+        self.place()
+        reference = self.root / "reference.wav"
+        write_wav(reference, 1000)
+        quality = SimpleNamespace(check=lambda *a, **k: {"verdict": "ok", "metrics": {"cer": 0.0, "wer": 0.0, "similarity": 0.71}})
+        with patch.object(self.registry, "record_run"):
+            result = bench.run_benchmark([variant], reference, self.root / "out", manager=FakeManager(self.registry), registry=self.registry, quality=quality, lines=bench.PILOT_LINES[:2])
+        run = result["runs"][0]
+        self.assertEqual((run["lines"][0]["similarity"], run["summary"]["mean_similarity"]), (0.71, 0.71))
+        self.assertEqual(run["lines"][0]["sha256"], file_sha256(self.root / "out" / run["lines"][0]["wav"]))
+        self.assertIn("Ses benzerliği", (self.root / "out" / "benchmark.md").read_text(encoding="utf-8"))
 
     def test_adapter_uses_the_registry_device(self) -> None:
         variant = self.declare()

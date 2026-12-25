@@ -72,7 +72,7 @@ def is_oom(error: str) -> bool:
 def _empty_line(line: PilotLine, reason: str) -> dict[str, Any]:
     return {
         "id": line.id, "status": NOT_RUN, "reason": reason, "seconds": None, "audio_seconds": None, "rtf": None, "warm": None,
-        "vram": None, "ram_mb": None, "cpu_seconds": None, "cer": None, "wer": None, "verdict": None, "wav": None,
+        "vram": None, "ram_mb": None, "cpu_seconds": None, "cer": None, "wer": None, "similarity": None, "verdict": None, "wav": None, "sha256": None,
     }
 
 
@@ -80,11 +80,13 @@ def _summary(lines: list[dict[str, Any]]) -> dict[str, Any]:
     done = [line for line in lines if line["status"] in (REAL, MOCK)]
     warm = [line["rtf"] for line in done if line["warm"] and line["rtf"] is not None]
     cers = [line["cer"] for line in done if line["cer"] is not None]
+    same = [line["similarity"] for line in done if line["similarity"] is not None]
     peaks = [line["vram"]["peak_mb"] for line in done if line["vram"] and line["vram"].get("peak_mb") is not None]
     return {
         "completed": len(done), "planned": len(lines),
         "warm_rtf_median": round(statistics.median(warm), 3) if warm else None,
         "mean_cer": round(statistics.fmean(cers), 4) if cers else None,
+        "mean_similarity": round(statistics.fmean(same), 3) if same else None,
         "problem_lines": sum(line["verdict"] == "problem" for line in done) if cers else None,
         "vram_peak_mb": max(peaks) if peaks else None,
     }
@@ -184,7 +186,8 @@ def _run_variant(variant, reference, out_dir, manager, registry, quality, lines,
                 "device_used_mb": vram.get("device_used_mb"), "device_total_mb": vram.get("device_total_mb"),
             } if vram.get("cuda") else None,
             "ram_mb": usage["ram_mb"], "cpu_seconds": round(cpu - cpu_before_line, 2) if cpu is not None and cpu_before_line is not None else None,
-            "cer": metrics.get("cer"), "wer": metrics.get("wer"), "verdict": (check or {}).get("verdict"), "wav": str(wav.relative_to(out_dir)),
+            "cer": metrics.get("cer"), "wer": metrics.get("wer"), "similarity": metrics.get("similarity"), "verdict": (check or {}).get("verdict"),
+            "wav": str(wav.relative_to(out_dir)), "sha256": file_sha256(wav),
         })
         if not mock:
             registry.record_run(variant, caps.device, {"kind": "benchmark", "line": line.id, "rtf": params.get("rtf")})
@@ -222,16 +225,16 @@ def render_markdown(result: dict[str, Any]) -> str:
     rows = [
         "# Yerel model karşılaştırması", "",
         f"Tarih: {result['created_at']} · tohum {result['seed']} · RTF = {result['rtf_definition']}", "",
-        "Boş hücre (—) ölçülmedi demektir, sıfır değildir. TEST/MOCK satırı ses kalitesi veya hız kanıtı sayılmaz.", "",
-        "| Model | Durum | Satır | Yükleme sn | Sıcak RTF | CER | Sorunlu | VRAM tepe MB | Neden |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "Boş hücre (—) ölçülmedi demektir, sıfır değildir. TEST/MOCK satırı ses kalitesi veya hız kanıtı sayılmaz. Ses benzerliği yalnız aynı referansla üretilen sesleri kendi arasında sıralar; evrensel eşiği yoktur.", "",
+        "| Model | Durum | Satır | Yükleme sn | Sıcak RTF | CER | Ses benzerliği | Sorunlu | VRAM tepe MB | Neden |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     baseline = next((run for run in result["runs"] if run["variant"] == "voxcpm2"), None)
     for run in result["runs"]:
         s = run["summary"]
         rows.append("| " + " | ".join([
             run["label"], run["status"], f"{s['completed']}/{s['planned']}", _cell(run["load_seconds"]), _cell(s["warm_rtf_median"]),
-            _cell(s["mean_cer"]), _cell(s["problem_lines"]), _cell(s["vram_peak_mb"]), (run["reason"] or "").replace("|", "/"),
+            _cell(s["mean_cer"]), _cell(s["mean_similarity"]), _cell(s["problem_lines"]), _cell(s["vram_peak_mb"]), (run["reason"] or "").replace("|", "/"),
         ]) + " |")
     rows += ["", "## Varsayılan olması için eksikler", ""]
     for run in result["runs"]:
