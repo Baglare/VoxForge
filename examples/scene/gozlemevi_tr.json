@@ -1,0 +1,160 @@
+{
+ "schema": "voxforge-scene/1",
+ "title": "Gözlemevi",
+ "language": "tr",
+ "origin": "VoxForge için yazılmış özgün metin",
+ "variants": [
+  "raw",
+  "current",
+  "proposed"
+ ],
+ "variant_notes": {
+  "raw": "Ham take'ler, düzenleme ve mastering yok",
+  "current": "Şimdiki düzenleyici ayarları",
+  "proposed": "Aynı take'ler + anlatıcı mastering'i + onaylanan kazanç önerileri"
+ },
+ "rules": [
+  "Üç sürümde aynı ses kimlikleri, aynı metin ve aynı take kullanılır.",
+  "Karşılaştırma dinleme odasında, adlar gizliyken yapılır.",
+  "Süre, hız ve VRAM doğallık puanına karıştırılmaz."
+ ],
+ "roles": [
+  {
+   "id": "anlatici",
+   "name": "Anlatıcı"
+  },
+  {
+   "id": "defne",
+   "name": "Defne"
+  },
+  {
+   "id": "rauf",
+   "name": "Rauf"
+  },
+  {
+   "id": "mira",
+   "name": "Mira"
+  }
+ ],
+ "lines": [
+  {
+   "line_id": "goz_01",
+   "role": "anlatici",
+   "emotion": "neutral",
+   "text": "Yağmur, eski gözlemevinin camlarına vuruyordu. Işıklar üç gündür kapalıydı, ama bu gece içeride birisi vardı.",
+   "pause_after_ms": 700
+  },
+  {
+   "line_id": "goz_02",
+   "role": "defne",
+   "emotion": "tension",
+   "text": "Dur. Merdivende ayak izi var, hâlâ ıslak.",
+   "pause_after_ms": 350
+  },
+  {
+   "line_id": "goz_03",
+   "role": "rauf",
+   "emotion": "calm",
+   "text": "Rüzgâr kapıyı açmış olabilir. Paniğe kapılmayalım.",
+   "pause_after_ms": 400
+  },
+  {
+   "line_id": "goz_04",
+   "role": "defne",
+   "emotion": "irony",
+   "text": "Tabii. Rüzgâr da kırk numara bot giyiyor.",
+   "pause_after_ms": 600
+  },
+  {
+   "line_id": "goz_05",
+   "role": "anlatici",
+   "emotion": "neutral",
+   "text": "Yukarıdan ince bir ses geldi. Teleskobun motoru, kendi kendine dönmeye başlamıştı.",
+   "pause_after_ms": 500
+  },
+  {
+   "line_id": "goz_06",
+   "role": "rauf",
+   "emotion": "fear",
+   "text": "Bunu ben çalıştırmadım. Anahtar hâlâ cebimde.",
+   "pause_after_ms": 300
+  },
+  {
+   "line_id": "goz_07",
+   "role": "defne",
+   "emotion": "neutral",
+   "text": "Ekrana bak: saat 02:17, hedef kayıtlı değil.",
+   "pause_after_ms": 450
+  },
+  {
+   "line_id": "goz_08",
+   "role": "mira",
+   "emotion": "calm",
+   "text": "Çünkü o hedefi ben girdim. Korkmayın, sizi bekliyordum.",
+   "pause_after_ms": 700
+  },
+  {
+   "line_id": "goz_09",
+   "role": "rauf",
+   "emotion": "surprise",
+   "text": "Mira? Senin geçen kış gittiğini söylediler!",
+   "pause_after_ms": 350
+  },
+  {
+   "line_id": "goz_10",
+   "role": "mira",
+   "emotion": "sadness",
+   "text": "Gittim. Sonra gökyüzünde bir şeyin yanlış durduğunu fark ettim ve geri döndüm.",
+   "pause_after_ms": 600
+  },
+  {
+   "line_id": "goz_11",
+   "role": "defne",
+   "emotion": "anger",
+   "text": "Bir yıl boyunca tek satır yazmadın! Seni her yerde aradık.",
+   "pause_after_ms": 450
+  },
+  {
+   "line_id": "goz_12",
+   "role": "mira",
+   "emotion": "neutral",
+   "text": "Biliyorum. Kızmakta haklısın. Ama önce şuna bakmanız gerek; yalnız on iki dakikamız var.",
+   "pause_after_ms": 600
+  },
+  {
+   "line_id": "goz_13",
+   "role": "anlatici",
+   "emotion": "neutral",
+   "text": "Rauf gözünü merceğe yaklaştırdı. Uzun bir süre hiçbir şey söylemedi.",
+   "pause_after_ms": 800
+  },
+  {
+   "line_id": "goz_14",
+   "role": "rauf",
+   "emotion": "surprise",
+   "text": "Yıldızlardan biri yanıp sönüyor. Hem de düzenli olarak.",
+   "pause_after_ms": 350
+  },
+  {
+   "line_id": "goz_15",
+   "role": "mira",
+   "emotion": "joy",
+   "text": "Evet! Üç kısa, bir uzun. Tıpkı bizim eski işaretimiz gibi.",
+   "pause_after_ms": 500
+  },
+  {
+   "line_id": "goz_16",
+   "role": "defne",
+   "emotion": "tension",
+   "text": "O hâlde birisi bize cevap veriyor.",
+   "pause_after_ms": 900
+  },
+  {
+   "line_id": "goz_17",
+   "role": "anlatici",
+   "emotion": "neutral",
+   "text": "Dışarıda yağmur dindi. Üçü de aynı anda, kapıya doğru döndü.",
+   "pause_after_ms": 0
+  }
+ ]
+}
