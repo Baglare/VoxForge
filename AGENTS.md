@@ -14,3 +14,7 @@ Kullanıcı istemedikçe commit/push veya harici mutation yapma.
 ## Çalışma alanı düzeni
 
 Yeni worktree/venv/model kopyası açmadan önce `docs/WORKSPACE_HYGIENE.md` kurallarını uygula: varsayılan tek kopya ve dal; ortamlar `C:\AvenoxData\Environments`, modeller `HF_HOME=C:\AvenoxData\Models\HF`. Worktree yalnız temiz + birleşmiş PR head'i + yok sayılan kanıt ana `outputs/`'a doğrulanarak taşındıktan sonra kaldırılır. Paylaşılan pip/uv önbelleklerini kendiliğinden silme. Durum: `py -3 scripts/workspace_report.py` (salt okunur).
+
+## Kullanıcı kuralları
+
+- 2026-11-04: Kullanıcı açıkça istemedikçe kapsamlı test kampanyası, model indirme, eğitim ve GPU testi yok; düşük maliyetli test politikası için önce `C:\AvenoxBrain\knowledge\concepts\voxforge-studio-yol-haritasi.md` notunu oku.
